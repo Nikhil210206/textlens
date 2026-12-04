@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>textlens — what is this page feeling?</title>
+  <meta name="description" content="Paste a link. textlens scrapes the page, cleans the text, classifies the sentiment with an LSA model and finds its topics with LDA or LSA.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@200..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<header class="top">
+  <a class="name" href="#read">textlens</a>
+  <nav class="navpill" aria-label="Sections">
+    <span class="navpill-indicator" aria-hidden="true"></span>
+    <a href="#read" class="is-active">Read</a>
+    <a href="#feeling" data-needs-result>Feeling</a>
+    <a href="#cleaning" data-needs-result>Cleaning</a>
+    <a href="#topics" data-needs-result>Topics</a>
+    <a href="#method">Method</a>
+  </nav>
+  <a class="btn btn-primary btn-small" href="#read" id="new-analysis">New analysis</a>
+</header>
+
+<main>
+  <!-- ===================== HERO + INPUT ===================== -->
+  <section id="read" class="hero">
+    <div class="stage" id="stage">
+      <canvas id="glass" aria-hidden="true"></canvas>
+      <div class="wall-fallback" id="wall-fallback" aria-hidden="true">textlens</div>
+    </div>
+
+    <div class="hero-copy">
+      <h1>what is this page feeling?</h1>
+      <p class="lead">Paste a link. We scrape it, clean the text, then read the mood and the topics.</p>
+
+      <form id="analyze-form" class="analyze" autocomplete="off">
+        <div class="segmented" id="source-switch" role="radiogroup" aria-label="Input">
+          <span class="seg-indicator" aria-hidden="true"></span>
+          <button type="button" role="radio" aria-checked="true" data-value="url">Link</button>
+          <button type="button" role="radio" aria-checked="false" data-value="text">Paste text</button>
+        </div>
+
+        <label class="url-pill" id="url-pill">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span class="sr-only">Web page link</span>
+          <input type="text" id="url" name="url" inputmode="url" placeholder="https://en.wikipedia.org/wiki/Sentiment_analysis">
+        </label>
+
+        <label class="text-panel" id="text-panel" hidden>
+          <span class="sr-only">Text to analyze</span>
+          <textarea id="text" rows="7" placeholder="Paste a review, an article or any English text. Works for pages that block scrapers."></textarea>
+        </label>
+
+        <div class="options">
+          <div class="option">
+            <span class="option-label" id="method-label">Topics by</span>
+            <div class="segmented" id="method-switch" role="radiogroup" aria-labelledby="method-label">
+              <span class="seg-indicator" aria-hidden="true"></span>
+              <button type="button" role="radio" aria-checked="true" data-value="LDA">LDA</button>
+              <button type="button" role="radio" aria-checked="false" data-value="LSA">LSA</button>
+            </div>
+          </div>
+          <div class="option">
+            <span class="option-label" id="topics-label">How many</span>
+            <div class="stepper" aria-labelledby="topics-label">
+              <button type="button" id="topics-minus" aria-label="Fewer topics"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+              <output id="topics-count" aria-live="polite">5 topics</output>
+              <button type="button" id="topics-plus" aria-label="More topics"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary" id="submit">
+            <span class="btn-text">Read this page</span>
+            <span class="btn-disc" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </button>
+        </div>
+
+        <p class="status" id="status" role="status" aria-live="polite"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- ===================== RESULTS ===================== -->
+  <div id="results" hidden>
+
+    <!-- Feeling -->
+    <section id="feeling" class="field">
+      <div class="wrap">
+        <h2>how it feels</h2>
+        <p class="source-line" id="source-line"></p>
+
+        <div class="verdict reveal">
+          <div>
+            <div class="number-xl" id="verdict-number">0%</div>
+            <p class="lead" id="verdict-caption"></p>
+          </div>
+          <div class="capsule" aria-hidden="true">
+            <span class="glow glow-warm"></span>
+            <span class="glow glow-amber"></span>
+            <span class="glow glow-cool"></span>
+            <span class="capsule-text" id="verdict-word">mixed</span>
+          </div>
+        </div>
+
+        <div class="group reveal">
+          <h3>Two readers, same sentences</h3>
+          <ul class="rows" id="sentiment-bars"></ul>
+        </div>
+
+        <div class="group split reveal">
+          <div>
+            <h3>Warmest lines</h3>
+            <ul class="rows quotes" id="most-positive"></ul>
+          </div>
+          <div>
+            <h3>Coldest lines</h3>
+            <ul class="rows quotes" id="most-negative"></ul>
+          </div>
+        </div>
+
+        <div class="group reveal">
+          <div class="group-head">
+            <h3>Every sentence, labelled</h3>
+            <div class="group-tools">
+              <div class="segmented segmented-small" id="filter-switch" role="radiogroup" aria-label="Filter sentences">
+                <span class="seg-indicator" aria-hidden="true"></span>
+                <button type="button" role="radio" aria-checked="true" data-value="All">All</button>
+                <button type="button" role="radio" aria-checked="false" data-value="Positive">Positive</button>
+                <button type="button" role="radio" aria-checked="false" data-value="Neutral">Neutral</button>
+                <button type="button" role="radio" aria-checked="false" data-value="Negative">Negative</button>
+              </div>
+              <button type="button" class="btn btn-ghost btn-small" id="download">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                Download CSV
+              </button>
+            </div>
+          </div>
+          <ul class="rows sentences" id="sentences"></ul>
+          <button type="button" class="btn btn-ghost" id="more" hidden>Show 25 more</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cleaning -->
+    <section id="cleaning" class="field field-surface">
+      <div class="wrap">
+        <h2>what we cleaned</h2>
+        <div class="verdict reveal">
+          <div>
+            <div class="number-xl" id="removed-number">0%</div>
+            <p class="lead" id="removed-caption"></p>
+          </div>
+        </div>
+
+        <div class="group reveal">
+          <h3>The cleaning steps</h3>
+          <ul class="rows steps">
+            <li><strong>Scrape</strong><span>Download the HTML, drop scripts, menus, footers and citations, keep headings, paragraphs and list items.</span></li>
+            <li><strong>Split</strong><span>Break the text into sentences. Each sentence is one document for the models.</span></li>
+            <li><strong>Normalise</strong><span>Lowercase, turn "n't" into "not", remove links, e-mails, numbers and punctuation.</span></li>
+            <li><strong>Stopwords</strong><span>Remove common words like "the" and "is", but keep negations like "not" and "never", because they flip sentiment.</span></li>
+            <li><strong>Lemmatize</strong><span>Reduce words to their dictionary form with WordNet: "reviews" becomes "review".</span></li>
+          </ul>
+        </div>
+
+        <div class="group reveal">
+          <h3>Before and after</h3>
+          <ul class="rows before-after" id="examples"></ul>
+        </div>
+
+        <div class="group reveal">
+          <h3>Most frequent words after cleaning</h3>
+          <ul class="rows bars" id="top-words"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Topics -->
+    <section id="topics" class="field">
+      <div class="wrap">
+        <h2>what it talks about</h2>
+        <p class="lead" id="topics-caption"></p>
+        <ul class="rows topics reveal" id="topic-list"></ul>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===================== METHOD ===================== -->
+  <section id="method" class="field field-surface">
+    <div class="wrap">
+      <h2>how it works</h2>
+      <div class="verdict reveal">
+        <div>
+          <div class="number-xl" id="accuracy-number">—</div>
+          <p class="lead" id="accuracy-caption">Loading the model…</p>
+        </div>
+      </div>
+
+      <div class="group reveal">
+        <h3>The sentiment classifier</h3>
+        <ul class="rows steps">
+          <li><strong>Training data</strong><span>NLTK's sentence_polarity corpus: 5,331 positive and 5,331 negative review sentences, cleaned the same way as the scraped text.</span></li>
+          <li><strong>TF-IDF</strong><span>Each sentence becomes a vector of word weights: frequent in this sentence, rare across all sentences means important.</span></li>
+          <li><strong>LSA</strong><span id="lsa-step">Truncated SVD squeezes the TF-IDF matrix into latent "concept" dimensions, so words that appear in similar contexts land close together.</span></li>
+          <li><strong>Logistic regression</strong><span>Classifies each LSA vector as positive or negative. When the model is unsure (probability between 0.4 and 0.6) we call the sentence neutral.</span></li>
+          <li><strong>VADER</strong><span>A rule-based sentiment lexicon, run on the raw sentences as a second opinion to compare against.</span></li>
+        </ul>
+      </div>
+
+      <div class="group split reveal">
+        <div>
+          <h3>Confusion matrix</h3>
+          <table class="matrix" id="matrix">
+            <thead><tr><th></th><th scope="col">Predicted negative</th><th scope="col">Predicted positive</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div>
+          <h3>Topic modelling</h3>
+          <ul class="rows steps compact">
+            <li><strong>LDA</strong><span>Latent Dirichlet Allocation on word counts. Every sentence is a mix of topics, every topic a mix of words.</span></li>
+            <li><strong>LSA</strong><span>SVD on the TF-IDF matrix. Each component is a topic; its strongest words describe it.</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="footer-top">
+    <p class="footer-line">Got another page in mind?</p>
+    <a class="btn btn-primary" href="#read">
+      <span class="btn-text">Read another page</span>
+      <span class="btn-disc" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+    </a>
+    <p class="small footer-meta">NLP and text mining mini project. Built with FastAPI, scikit-learn, NLTK and BeautifulSoup.</p>
+  </div>
+  <div class="wordmark" aria-hidden="true">textlens</div>
+</footer>
+
+<script src="/glass.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
