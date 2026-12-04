@@ -1,10 +1,27 @@
-# textlens: Google Play review sentiment and topics
+<p align="center">
+  <a href="https://textlens-one.vercel.app"><img src="docs/hero.png" alt="textlens home page: a glass lens over a wall of review words, with the heading what are users saying?" width="100%"></a>
+</p>
 
-**Live site: https://textlens-one.vercel.app**
+<h1 align="center">textlens</h1>
 
-Mini project for the **Samsung Innovation Campus (SIC)**, **Chapter 7: NLP and Text Mining**.
+<p align="center">
+  <b>What are users saying about an app? Paste a Google Play link and find out.</b><br>
+  Review scraping, text cleaning, LSA sentiment classification and LDA/LSA topic modelling.
+</p>
 
-Paste a **Google Play app link** and the app:
+<p align="center">
+  <a href="https://textlens-one.vercel.app"><b>Open the live site</b></a>
+  &nbsp;·&nbsp;
+  <a href="#how-it-works">How it works</a>
+  &nbsp;·&nbsp;
+  <a href="#run-it-locally">Run it locally</a>
+</p>
+
+> **Samsung Innovation Campus (SIC): Chapter 7, NLP and Text Mining. Mini project.**
+
+## What it does
+
+Paste a **Google Play app link** (or just its package name, like `com.whatsapp`) and textlens:
 
 1. **Scrapes** the app's 200 most relevant reviews from Google Play, each with its star rating
 2. **Cleans** the text (lowercase, remove noise, stopwords, lemmatize)
@@ -13,13 +30,27 @@ Paste a **Google Play app link** and the app:
 4. **Checks itself** against the reviewers' own star ratings
 5. **Finds topics** with **LDA** or **LSA**, plus the sentiment of each topic
 
-The backend is FastAPI, the frontend is plain HTML/CSS/JS, and it runs on Vercel.
+<p align="center">
+  <img src="docs/results.png" alt="Results for WhatsApp: 59% of 200 reviews are negative, leaning negative, with the positive, neutral and negative split" width="49%">
+  <img src="docs/topics.png" alt="Four LDA topics for WhatsApp reviews, such as phone, account, message, support, each with its own positive, neutral and negative split" width="49%">
+</p>
+<p align="center"><sub>WhatsApp's reviews: the overall feeling and the classifier's split (left), and the topics people talk about with the sentiment of each (right).</sub></p>
 
-**Why Google Play and not Amazon?** Amazon (and Flipkart, Trustpilot, Yelp...) block requests that
-come from cloud servers like Vercel's, so on the hosted site an Amazon link always fails. Google Play
-answers from anywhere, gives every review a 1–5 star rating, and has hundreds of reviews per app
-instead of Amazon's 8–10 per page. Other links still go through a general review scraper, which works
-for sites that don't block it (Amazon.in works when you run the app on your own laptop).
+| Part | Details |
+|---|---|
+| **Sentiment model** | TF-IDF (1–2 grams) → LSA (400 dimensions) → Logistic Regression, 3 classes |
+| **Accuracy** | 62.1% on an even test set from 10 unseen apps (guessing: 33%), 80.8% on their real mix of reviews |
+| **Topics** | LDA (word counts, perplexity) or LSA (TF-IDF + SVD) |
+| **Backend** | Python, FastAPI, scikit-learn, NLTK (WordNet), google-play-scraper |
+| **Frontend** | Plain HTML, CSS and JavaScript, with a WebGL glass lens |
+| **Hosting** | Vercel |
+
+### Why Google Play and not Amazon?
+Amazon (and Flipkart, Trustpilot, Yelp...) block requests that come from cloud servers like
+Vercel's, so on the hosted site an Amazon link always fails. Google Play answers from anywhere, gives
+every review a 1–5 star rating, and has hundreds of reviews per app instead of Amazon's 8–10 per page.
+Other links still go through a general review scraper, which works for sites that don't block it
+(Amazon.in works when you run the app on your own laptop).
 
 ## Project structure
 
@@ -31,6 +62,7 @@ ch7_sic/
 ├── model/
 │   └── sentiment_lsa.joblib   the trained model (+ its test metrics)
 ├── nltk_data/          WordNet, for lemmatizing and the English-language check
+├── docs/               Screenshots for this README
 ├── public/             The website
 │   ├── index.html
 │   ├── styles.css

@@ -4,3 +4,4 @@ train_model.py
 __pycache__
 .venv
 .claude
+docs
