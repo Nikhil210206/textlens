@@ -1,26 +1,31 @@
-# textlens: Amazon review sentiment and topics
+# textlens: Google Play review sentiment and topics
 
-NLP and Text Mining mini project. Paste an **Amazon.in product link** and the app:
+NLP and Text Mining mini project. Paste a **Google Play app link** and the app:
 
-1. **Scrapes** the product's reviews (requests + BeautifulSoup), with their star ratings
+1. **Scrapes** the app's 200 most relevant reviews from Google Play, each with its star rating
 2. **Cleans** the text (lowercase, remove noise, stopwords, lemmatize)
 3. **Classifies** every review as **positive, neutral or negative** with an **LSA** model
-   (TF-IDF → Truncated SVD → Logistic Regression), trained on 120,000 star-rated Amazon reviews
+   (TF-IDF → Truncated SVD → Logistic Regression), trained on 80,945 star-rated Google Play reviews
 4. **Checks itself** against the reviewers' own star ratings
 5. **Finds topics** with **LDA** or **LSA**, plus the sentiment of each topic
 
-The backend is FastAPI, the frontend is plain HTML/CSS/JS, and it deploys to Vercel.
+The backend is FastAPI, the frontend is plain HTML/CSS/JS, and it runs on Vercel.
+
+**Why Google Play and not Amazon?** Amazon (and Flipkart, Trustpilot, Yelp...) block requests that
+come from cloud servers like Vercel's, so on the hosted site an Amazon link always fails. Google Play
+answers from anywhere, gives every review a 1–5 star rating, and has hundreds of reviews per app
+instead of Amazon's 8–10 per page. Other links still go through a general review scraper, which works
+for sites that don't block it (Amazon.in works when you run the app on your own laptop).
 
 ## Project structure
 
 ```
 ch7_sic/
 ├── app.py              FastAPI backend: /api/analyze, /api/model, serves the site
-├── nlp_pipeline.py     All the NLP: scrape reviews, clean, LSA classifier, LDA/LSA topics
+├── nlp_pipeline.py     All the NLP: get reviews, clean, LSA classifier, LDA/LSA topics
 ├── train_model.py      Downloads the training reviews, trains the model, saves it
 ├── model/
 │   └── sentiment_lsa.joblib   the trained model (+ its test metrics)
-├── saved/              reviews of the sample products, for when a site blocks the hosted app
 ├── nltk_data/          WordNet, for lemmatizing and the English-language check
 ├── public/             The website
 │   ├── index.html
@@ -41,12 +46,13 @@ pip install -r requirements.txt
 uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000 and click one of the sample products, or paste an Amazon.in link
-such as `https://www.amazon.in/dp/B0CHX1W1XY`.
+Open http://127.0.0.1:8000 and click one of the sample apps, or paste a link such as
+`https://play.google.com/store/apps/details?id=com.whatsapp` (or just `com.whatsapp`).
 
 ## Retrain the model (optional)
 
-The trained model is already in `model/`. To retrain it (downloads about 30 MB of reviews into `data/`):
+The trained model is already in `model/`. To retrain it (fetches about 180,000 Google Play reviews
+into `data/`, which takes about 10 minutes the first time, then trains in under a minute):
 
 ```bash
 pip install pyarrow
@@ -58,20 +64,14 @@ python3 train_model.py
 
 ## How it works
 
-### 1. Scraping the reviews (`scrape_reviews`)
-- Amazon tags every review card with `data-hook` attributes, so the scraper takes each card's
-  **headline**, **text** and **star rating** (`review-star-rating`: "5 out of 5 stars"), and skips the
-  author, date, "Helpful" and "Report" buttons.
-- Other shop-review sites (e.g. ConsumerAffairs, Sitejabber) work too: the scraper reads schema.org
-  structured data (JSON-LD or microdata) or finds repeating "review card" blocks.
-- Reviews not written in English (Hindi, Hinglish...) are skipped: a review counts as English when it
-  uses Latin letters and at least 60% of its words are in the WordNet dictionary.
-- Amazon.in shows the **top 8–10 reviews** on a product page. Amazon.com hides reviews behind a sign-in.
-- **Saved page:** Amazon blocks requests from cloud servers (like Vercel), but not your own browser.
-  Save the product page (Ctrl+S / Cmd+S) and upload it: the same scraper reads its review cards and
-  stars. The browser strips scripts and styles first, so the upload stays small.
-- The three sample products have a copy of their reviews in `saved/`, scraped from a laptop on
-  4 Dec 2026. When the live request is blocked, the app uses that copy and says so.
+### 1. Getting the reviews (`play_reviews`)
+- The link's `id=` part is the app's package name (`com.whatsapp`). The `google-play-scraper` library
+  asks Google Play for the app's details (name, rating) and its **200 most relevant English reviews**
+  from the Indian store, each with the reviewer's **1–5 stars**.
+- "Most relevant" reviews are longer (about 65 words on average) than the newest ones (about 6 words,
+  mostly "good app"), so they carry more for the model and the topics to work with.
+- Reviews not written in English are skipped: a review counts as English when it uses Latin letters
+  and at least 60% of its words are in the WordNet dictionary.
 
 ### 2. Cleaning (`clean_text`)
 | Step | Example |
@@ -86,18 +86,25 @@ The sentiment model keeps the stopwords: words like "but", "only" and "too" are 
 review neutral ("good but the battery is weak").
 
 ### 3. Sentiment classification with LSA (3 classes)
-- **Training data:** 120,000 Amazon product reviews with star ratings
-  (`SetFit/amazon_reviews_multi_en`). Labels come from the stars:
-  1–2★ = **Negative**, 3★ = **Neutral**, 4–5★ = **Positive**, 40,000 of each.
+- **Training data:** 80,945 English Google Play reviews of 60 popular apps (shopping, payments,
+  travel, social, games, learning...), fetched by `train_model.py`. Labels come from the stars:
+  1–2★ = **Negative**, 3★ = **Neutral**, 4–5★ = **Positive**.
+- App reviews are mostly 1★ or 5★ (only 6,480 are 3★), so the rarer classes are **weighted up** by the
+  square root of how rare they are (neutral ×2.0, positive ×1.1, negative ×0.7). Without weights the
+  model almost never says "neutral"; with full weights it says it three times too often. With
+  square-root weights it predicts neutral for 8.0% of reviews, and the real share is 8.4%.
 - **TF-IDF** (words and word pairs, 15,000 terms) turns each review into a weighted vector.
 - **LSA (Truncated SVD, 400 components)** compresses it into dense "concept" dimensions, so related
   words (great, excellent, superb) end up close together.
 - **Logistic Regression** gives each review a probability for each class; the highest wins and is
   shown as the confidence.
-- **Result: 65.1% accuracy** on 3,000 unseen reviews (random guessing gets 33%). Most mistakes are one
-  step away (neutral vs positive, or neutral vs negative); positive and negative are swapped in only
-  about 5% of reviews. On real Amazon.in product pages it usually matches the reviewers' stars on
-  80–100% of reviews, because most real reviews are clearly positive or negative.
+- **Tested on 10 apps the model never saw** (WhatsApp, Instagram, Swiggy, Duolingo, Flipkart...):
+  - **62.1% accuracy** on an even set of 3,795 reviews (the same number of each class; random
+    guessing gets 33%). Most mistakes are one step away (neutral vs positive or negative).
+  - **80.8% accuracy** on the real mix of 14,993 reviews from those apps, which is what the
+    "checked against the real stars" figure on the site measures.
+- Before this, the model was trained on Amazon product reviews. On the same even app-review test it
+  got 58.6% and swapped positive and negative 8.5% of the time: training on the same kind of text helps.
 
 ### 4. Topic modelling: LDA or LSA
 - **LDA (Latent Dirichlet Allocation):** works on word counts. Each review is a mixture of topics,
@@ -105,14 +112,14 @@ review neutral ("good but the battery is weak").
 - **LSA:** SVD on the TF-IDF matrix. Each component is a topic, described by its strongest words.
 - Words found in more than half the reviews (usually the product's own name) are left out, so the
   topics show what differs (battery vs camera vs delivery).
-- With only 8–10 reviews per page, the app finds at most one topic per 3 reviews.
+- Generic words ("app", "use") are left out of the topics too.
 
 ## API
 
 `POST /api/analyze`
 
 ```json
-{ "url": "https://www.amazon.in/dp/B0CHX1W1XY", "topic_method": "LDA", "n_topics": 4 }
+{ "url": "https://play.google.com/store/apps/details?id=com.whatsapp", "topic_method": "LDA", "n_topics": 4 }
 ```
 
 Send `"text": "review one\nreview two\n..."` instead of `url` to classify pasted reviews (one per line).
@@ -122,21 +129,19 @@ Send `"text": "review one\nreview two\n..."` instead of `url` to classify pasted
 ## Deploy to Vercel
 
 Vercel runs FastAPI apps as Python functions with zero configuration: it finds `app.py` and
-installs `requirements.txt`. The `public/` folder is served from Vercel's CDN.
-
-1. Push this folder to a GitHub repository.
-2. On vercel.com: **Add New → Project**, import the repository, keep the defaults, then **Deploy**.
+installs `requirements.txt`. The `public/` folder is served from Vercel's CDN. Every push to `main`
+redeploys.
 
 Notes:
 - The model and WordNet data ship with the code, because a Vercel function can't download files at
   runtime. The training data (`data/`) and `train_model.py` are excluded in `.vercelignore`.
 - `scikit-learn==1.6.1` and `numpy==1.26.4` are pinned to the versions used to train the model.
-- Amazon and most review sites block requests from cloud servers, so on the hosted site a live link
-  usually fails. The app says so and points to **Saved page** or **Paste reviews**; the sample
-  buttons fall back to the copies in `saved/`. Run it locally to demo live scraping.
+- The first request after the site has been idle takes a few extra seconds while the server starts
+  and loads the model.
 
 ## Limitations
-- The model reads words, not meaning. Phrases that mostly appear in complaints in the training data
-  (for example "battery lasts") can pull a positive review toward negative.
+- The model reads words, not meaning: sarcasm ("great, another update that breaks login") fools it.
 - 3-star reviews are hard to classify for any model, because they mix praise and complaints.
 - Only English reviews are classified.
+- `google-play-scraper` reads Google Play's own web endpoints, not an official API, so a change on
+  Google's side can break it until the library is updated.

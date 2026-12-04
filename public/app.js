@@ -49,9 +49,8 @@
   segmented($("#source-switch"), (v) => {
     state.source = v;
     $("#url-block").hidden = v !== "url";
-    $("#file-block").hidden = v !== "file";
     $("#text-panel").hidden = v !== "text";
-    $({ url: "#url", file: "#file", text: "#text" }[v]).focus();
+    $(v === "url" ? "#url" : "#text").focus();
   });
   segmented($("#method-switch"), (v) => (state.method = v));
   const filterSwitch = segmented($("#filter-switch"), (v) => {
@@ -74,21 +73,6 @@
       $("#analyze-form").requestSubmit();
     })
   );
-
-  // saved page: show the chosen file's name
-  $("#file").addEventListener("change", (e) => {
-    const f = e.target.files[0];
-    $("#file-name").textContent = f ? f.name : "Choose a saved product page (.html)";
-  });
-
-  // A saved Amazon page is 1 to 3 MB, mostly scripts and styles. Keep only the markup
-  // (and JSON-LD review data) so the upload stays well under the server's 4.5 MB limit.
-  async function readSavedPage(file) {
-    const doc = new DOMParser().parseFromString(await file.text(), "text/html");
-    doc.querySelectorAll('script:not([type="application/ld+json"]), style, noscript, svg, iframe, link[rel="stylesheet"], img')
-      .forEach((n) => n.remove());
-    return doc.documentElement.outerHTML;
-  }
 
   // ---------------- nav pill ----------------
   const nav = $(".navpill");
@@ -150,10 +134,14 @@
     .then((m) => {
       $("#accuracy-number").textContent = (m.accuracy * 100).toFixed(1) + "%";
       $("#accuracy-caption").textContent =
-        `of ${fmt(m.n_test)} unseen reviews land in the right class out of three. Guessing would get 33%.`;
+        `of ${fmt(m.n_test)} reviews from ${m.test_apps || 10} apps the model never saw, with the same number of each class, ` +
+        `land in the right class out of three. Guessing would get 33%.` +
+        (m.real_mix ? ` On those apps' real mix of ${fmt(m.real_mix.n)} reviews, mostly 1 and 5 stars, it gets ` +
+          `${(m.real_mix.accuracy * 100).toFixed(1)}% right.` : "");
       $("#data-step").textContent =
-        `${fmt(m.n_train)} Amazon product reviews with star ratings. 1–2 stars count as negative, 3 stars as neutral, ` +
-        `4–5 stars as positive, with the same number of each.`;
+        `${fmt(m.n_train)} Google Play reviews of ${m.train_apps || 60} other apps, with their star ratings. ` +
+        `1–2 stars count as negative, 3 stars as neutral, 4–5 stars as positive. Neutral reviews are rare ` +
+        `(${fmt(m.train_counts ? m.train_counts.Neutral : 0)} of them), so in training each one counts about twice.`;
       $("#lsa-step").textContent =
         `Truncated SVD squeezes the ${fmt(m.vocabulary)}-term TF-IDF matrix into ${m.lsa_components} latent "concept" ` +
         `dimensions, so words used in similar contexts land close together.`;
@@ -186,11 +174,6 @@
       const url = $("#url").value.trim();
       if (!url) return showError("Paste a link first.");
       payload.url = url;
-    } else if (state.source === "file") {
-      const file = $("#file").files[0];
-      if (!file) return showError("Choose a saved page first.");
-      payload.html = await readSavedPage(file);
-      if (payload.html.length > 4_000_000) return showError("That page is too big to send. Save it as \"Webpage, HTML only\" and try again.");
     } else {
       const text = $("#text").value.trim();
       if (text.split("\n").filter((l) => l.trim().split(/\s+/).length >= 3).length < 3)
@@ -272,7 +255,9 @@
     const where = src.url
       ? `${esc(src.title)} · <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.url)}</a>`
       : esc(src.title);
-    let how = `${fmt(src.n_reviews)} reviews found in the ${esc(src.method)}.`;
+    let how = `${fmt(src.n_reviews)} reviews read from the ${esc(src.method)}.`;
+    if (src.app && src.app.score)
+      how += ` Play Store rating ${src.app.score.toFixed(1)} from ${fmt(src.app.ratings)} ratings.`;
     if (src.skipped_non_english) how += ` Skipped ${src.skipped_non_english} non-English.`;
     $("#source-line").innerHTML = `${where}<br>${how}`;
 

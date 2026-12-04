@@ -178,9 +178,6 @@ h3 {
   transition: border-color var(--dur-fast);
 }
 .url-pill:focus-within { border-color: var(--ink); }
-.file-pill { cursor: pointer; font: 300 clamp(18px, 2.2vw, 24px)/1.2 var(--sans); color: var(--ink-dim); }
-.file-pill:hover { border-color: var(--ink); }
-.file-pill span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .url-pill input {
   flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
   font: 300 clamp(18px, 2.2vw, 24px)/1.2 var(--sans); color: var(--ink); letter-spacing: -0.01em;

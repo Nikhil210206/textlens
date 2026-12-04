@@ -3,7 +3,8 @@ NLP pipeline for textlens: review sentiment and topics.
 
 Steps
 -----
-1. scrape_reviews()    -> download a page and pull out the reviews (and star ratings if present)
+1. play_reviews()      -> fetch an app's Google Play reviews with their 1-5 star ratings
+   scrape_reviews()    -> or download any other page and pull out its reviews
 2. clean_text()        -> lowercase, remove noise, stopwords, lemmatize
 3. train_sentiment()   -> TF-IDF  ->  LSA (TruncatedSVD)  ->  Logistic Regression
                           3 classes: Positive / Neutral / Negative, trained on star-rated reviews
@@ -17,11 +18,14 @@ import re
 from collections import Counter
 from urllib.parse import urlparse
 
+import certifi
 import joblib
 import numpy as np
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup
+from google_play_scraper import Sort, app as play_app, reviews as play_review_list
+from google_play_scraper.exceptions import NotFoundError
 import nltk
 from sklearn.decomposition import LatentDirichletAllocation, TruncatedSVD
 from sklearn.feature_extraction.text import (
@@ -42,14 +46,60 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 NLTK_DIR = os.path.join(BASE_DIR, "nltk_data")
 MODEL_PATH = os.path.join(BASE_DIR, "model", "sentiment_lsa.joblib")
 nltk.data.path.insert(0, NLTK_DIR)
+# google-play-scraper uses urllib, which on macOS's python.org build has no CA certificates
+os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 
 LABELS = ["Negative", "Neutral", "Positive"]
 MAX_REVIEWS = 300
+PLAY_REVIEWS = 200      # Google Play reviews read per app
 
 
 # ---------------------------------------------------------------------------
-# 1. Scraping reviews
+# 1. Getting the reviews
 # ---------------------------------------------------------------------------
+class NotAnApp(Exception):
+    pass
+
+
+def play_package(url: str) -> str | None:
+    """play.google.com/store/apps/details?id=com.whatsapp -> com.whatsapp"""
+    url = url.strip()
+    m = re.search(r"play\.google\.com/store/apps/details\?(?:.*&)?id=([\w.]+)", url)
+    if m:
+        return m.group(1)
+    if re.fullmatch(r"[a-zA-Z]\w*(\.\w+)+", url) and not re.search(r"\.(com|in|org|net|co|io)$", url):
+        return url              # a bare package name such as com.whatsapp
+    return None
+
+
+def play_reviews(url: str, country: str = "in") -> dict:
+    """An app's most relevant English Google Play reviews, each with its 1-5 star rating.
+    Google Play answers these requests from anywhere (unlike Amazon, which blocks cloud servers)."""
+    package = play_package(url)
+    m = re.search(r"[?&]gl=([a-zA-Z]{2})", url)
+    country = m.group(1).lower() if m else country
+    try:
+        info = play_app(package, lang="en", country=country)
+        found, _ = play_review_list(package, lang="en", country=country,
+                                    sort=Sort.MOST_RELEVANT, count=PLAY_REVIEWS)
+    except NotFoundError:
+        raise NotAnApp(f"Google Play has no app called {package} in this country's store. "
+                       "Check the link: it should end in ?id=com.something.")
+    found = _dedupe([{"text": r["content"].strip(), "stars": r["score"]}
+                     for r in found if r["content"] and _words(r["content"]) >= 3])
+    english = [r for r in found if _looks_english(r["text"])]
+    return {
+        "url": f"https://play.google.com/store/apps/details?id={package}",
+        "title": info["title"],
+        "method": "most relevant Google Play reviews",
+        "skipped_non_english": len(found) - len(english),
+        "reviews": english,
+        "app": {"developer": info.get("developer"), "score": info.get("score"),
+                "ratings": info.get("ratings"), "installs": info.get("installs"),
+                "icon": info.get("icon")},
+    }
+
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -298,15 +348,6 @@ def scrape_reviews(url: str, timeout: int = 15) -> dict:
     return parse_reviews(response.content, url)
 
 
-def parse_saved_page(html: str) -> dict:
-    """A page the user saved from their own browser (Ctrl+S). Its address comes from
-    the page's canonical link, so the Amazon rules still apply."""
-    soup = BeautifulSoup(html, "html.parser")
-    link = soup.select_one('link[rel="canonical"]') or soup.select_one('meta[property="og:url"]')
-    url = (link.get("href") or link.get("content") or "") if link else ""
-    return parse_reviews(html.encode("utf-8"), url)
-
-
 def parse_reviews(html: bytes, url: str) -> dict:
     """Extract the reviews from a page's HTML. Tries, in order:
        Amazon review cards -> JSON-LD structured data -> microdata -> 'review' cards."""
@@ -356,35 +397,6 @@ def parse_reviews(html: bytes, url: str) -> dict:
     }
 
 
-SAVED_DIR = os.path.join(BASE_DIR, "saved")
-
-
-def _saved_key(url: str) -> str:
-    """amazon.in/dp/B0CHX1W1XY -> amazon-B0CHX1W1XY; other sites -> host + path."""
-    m = re.search(r"/(?:dp|gp/product)/([A-Z0-9]{10})", url)
-    if m:
-        return "amazon-" + m.group(1)
-    parts = urlparse(url if "://" in url else "https://" + url)
-    return re.sub(r"[^a-z0-9]+", "-", (parts.netloc + parts.path).lower().replace("www.", "")).strip("-")
-
-
-def save_copy(scraped: dict, saved_on: str) -> str:
-    """Store a scrape (run on a laptop) so the hosted site can show it when blocked."""
-    os.makedirs(SAVED_DIR, exist_ok=True)
-    path = os.path.join(SAVED_DIR, _saved_key(scraped["url"]) + ".json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({**scraped, "saved_on": saved_on}, f, ensure_ascii=False, indent=1)
-    return path
-
-
-def saved_copy(url: str) -> dict | None:
-    path = os.path.join(SAVED_DIR, _saved_key(url) + ".json")
-    if not os.path.exists(path):
-        return None
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
-
-
 def split_pasted(text: str) -> list[dict]:
     """Pasted text: one review per line (or per sentence if it is one paragraph)."""
     lines = [l.strip() for l in text.splitlines() if _words(l) >= 3]
@@ -400,10 +412,15 @@ def split_pasted(text: str) -> list[dict]:
 NEGATIONS = {"no", "not", "nor", "never", "none", "nothing", "cannot"}
 WEB_STOP_WORDS = {"doi", "pp", "et", "al", "isbn", "archived", "retrieved", "http", "https",
                   "www", "com", "html", "click", "read", "review", "reviews", "product",
-                  "item", "star", "stars", "helpful", "report", "verified", "purchase"}
+                  "item", "star", "stars", "helpful", "report", "verified", "purchase",
+                  "app", "apps", "application", "use", "using", "used"}
 STOP_WORDS = (set(ENGLISH_STOP_WORDS) | WEB_STOP_WORDS) - NEGATIONS
 
 _lemmatizer = None
+
+
+# WordNet reads these as plural nouns ("does" -> "doe", "uses" -> "us")
+VERB_FORMS = {"does": "do", "uses": "use", "goes": "go", "loses": "lose", "closes": "close"}
 
 
 def _lemmatize(word: str) -> str:
@@ -415,6 +432,8 @@ def _lemmatize(word: str) -> str:
             _lemmatizer.lemmatize("test")
         except LookupError:
             _lemmatizer = False
+    if word in VERB_FORMS:
+        return VERB_FORMS[word]
     # WordNet turns "boss" into "bos" and "class" into "clas": leave -ss words alone
     if not _lemmatizer or word.endswith("ss"):
         return word
@@ -445,6 +464,8 @@ def clean_text(text: str, remove_stopwords: bool = True, lemmatize: bool = True)
     tokens = [t for t in tokens if len(t) > 1]
     if lemmatize:
         tokens = [_lemmatize(t) for t in tokens]
+        if remove_stopwords:
+            tokens = [t for t in tokens if t not in STOP_WORDS]
     return " ".join(tokens)
 
 
@@ -462,7 +483,13 @@ def word_frequencies(cleaned_docs: list[str], top_n: int = 20) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 def train_sentiment(train_df: pd.DataFrame, test_df: pd.DataFrame,
                     n_components: int = 400, random_state: int = 42) -> dict:
-    """train_df / test_df have columns 'text' and 'label' (Negative / Neutral / Positive)."""
+    """train_df / test_df have columns 'text' and 'label' (Negative / Neutral / Positive).
+
+    App reviews are mostly 1 or 5 stars, so the rarer classes are weighted up, by the square root
+    of how rare they are. No weights: the model almost never says "neutral". Full weights: it says
+    "neutral" three times too often. Square root: about as often as reviewers give 3 stars."""
+    counts = train_df["label"].value_counts()
+    class_weight = {l: float(np.sqrt(len(train_df) / (len(LABELS) * counts[l]))) for l in counts.index}
     X_train = train_df["text"].map(clean_for_sentiment)
     X_test = test_df["text"].map(clean_for_sentiment)
 
@@ -470,7 +497,7 @@ def train_sentiment(train_df: pd.DataFrame, test_df: pd.DataFrame,
         ("tfidf", TfidfVectorizer(ngram_range=(1, 2), min_df=3, sublinear_tf=True,
                                   max_features=15000)),
         ("lsa", TruncatedSVD(n_components=n_components, random_state=random_state)),
-        ("clf", LogisticRegression(max_iter=3000, C=2.0)),
+        ("clf", LogisticRegression(max_iter=3000, C=2.0, class_weight=class_weight)),
     ])
     model.fit(X_train, train_df["label"])
     # Not needed for prediction; removing / shrinking these keeps the saved model small
@@ -490,6 +517,8 @@ def train_sentiment(train_df: pd.DataFrame, test_df: pd.DataFrame,
             "confusion_matrix": confusion_matrix(test_df["label"], y_pred, labels=LABELS).tolist(),
             "labels": LABELS,
             "n_train": int(len(train_df)),
+            "train_counts": {l: int((train_df["label"] == l).sum()) for l in LABELS},
+            "class_weight": {l: round(class_weight[l], 2) for l in LABELS},
             "n_test": int(len(test_df)),
             "lsa_components": n_components,
             "vocabulary": int(len(model.named_steps["tfidf"].vocabulary_)),

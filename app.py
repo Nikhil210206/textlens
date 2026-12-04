@@ -1,5 +1,5 @@
 """
-FastAPI backend for textlens: review sentiment and topics.
+FastAPI backend for textlens: Google Play review sentiment and topics.
 
 Run locally:   uvicorn app:app --reload      ->  http://127.0.0.1:8000
 On Vercel:     this file is detected automatically as the Python (FastAPI) entrypoint.
@@ -32,7 +32,6 @@ def get_bundle():
 class AnalyzeRequest(BaseModel):
     url: str | None = None
     text: str | None = None                 # optional: paste reviews, one per line
-    html: str | None = None                 # optional: a page saved from the user's browser
     topic_method: str = Field("LDA", pattern="^(LDA|LSA)$")
     n_topics: int = Field(4, ge=2, le=10)
     n_top_words: int = Field(8, ge=3, le=15)
@@ -69,9 +68,8 @@ def blocked_message(url: str, e: Exception) -> str:
         why = str(e)
     else:
         why = f"Could not reach {host} ({type(e).__name__})."
-    return (why + " Amazon and most review sites block requests from cloud servers like the one "
-            "this site runs on. Save the product page from your browser (Ctrl+S, or Cmd+S on a "
-            "Mac) and upload it under Saved page, or paste the reviews.")
+    return (why + " Shops like Amazon and Flipkart block requests from cloud servers like the one "
+            "this site runs on. Paste a Google Play app link instead, or paste the reviews.")
 
 
 @app.post("/api/analyze")
@@ -81,27 +79,23 @@ def analyze(req: AnalyzeRequest):
         source = {"url": None, "title": "Pasted reviews", "method": "pasted text, one review per line",
                   "skipped_non_english": 0,
                   "reviews": nlp.split_pasted(req.text)}
-    elif req.html and req.html.strip():
+    elif req.url and req.url.strip() and nlp.play_package(req.url):
         try:
-            source = nlp.parse_saved_page(req.html)
-        except nlp.EmptyPage:
-            raise HTTPException(400, "That file is Amazon's captcha page, not the product. Open the "
-                                     "product in your browser, then save it again.")
-        source["method"] = "saved page's " + source["method"] if source["method"] else ""
+            source = nlp.play_reviews(req.url)
+        except nlp.NotAnApp as e:
+            raise HTTPException(404, str(e))
+        except Exception as e:
+            raise HTTPException(502, f"Google Play didn't answer ({type(e).__name__}). Try again in a moment.")
     elif req.url and req.url.strip():
+        # Any other page: the general review scraper. Works for some sites; Amazon and most
+        # shops block requests from cloud servers, which is where this site runs.
         url = req.url.strip()
         try:
             source = nlp.scrape_reviews(url)
         except (requests.exceptions.RequestException, nlp.EmptyPage) as e:
-            # Amazon and most review sites turn away requests from cloud servers, which is
-            # where this site runs. The sample products have a copy saved on a laptop.
-            source = nlp.saved_copy(url)
-            if source is None:
-                raise HTTPException(400, blocked_message(url, e))
-            source["method"] = (f"{source['method']} of a copy saved on {source['saved_on']}, "
-                                "because the website blocked the live request")
+            raise HTTPException(400, blocked_message(url, e))
     else:
-        raise HTTPException(400, "Enter a link, upload a saved page or paste some reviews.")
+        raise HTTPException(400, "Paste a Google Play app link, or paste some reviews.")
 
     reviews = source["reviews"]
     if len(reviews) < 3:
@@ -110,16 +104,19 @@ def analyze(req: AnalyzeRequest):
         if host.endswith("amazon.com"):
             raise HTTPException(422, "Amazon.com only shows reviews to signed-in users, so there is "
                                      "nothing to scrape. Use the same product on Amazon.in.")
+        if host == "play.google.com":
+            raise HTTPException(422, f"{source['title']} has only {len(reviews)} English reviews on "
+                                     "Google Play, too few to analyse. Try a more popular app.")
         if not reviews and not skipped:
             if "amazon." in host:
                 raise HTTPException(422, "This Amazon product has no customer reviews to read yet. "
                                          "New listings often have none. Try a product that has been "
                                          "on sale for a while.")
-            raise HTTPException(422, "No customer reviews found on this page. textlens reads product "
-                                     "reviews: paste an Amazon.in product link.")
+            raise HTTPException(422, "No customer reviews found on this page. textlens reads app "
+                                     "reviews: paste a Google Play app link.")
         note = f" ({skipped} more were not in English)" if skipped else ""
         raise HTTPException(422, f"Found only {len(reviews)} English reviews here{note}. "
-                                 "That's too few to analyse. Try a product with more reviews.")
+                                 "That's too few to analyse. Try a page with more reviews.")
 
     texts = [r["text"] for r in reviews]
 
@@ -184,6 +181,7 @@ def analyze(req: AnalyzeRequest):
             "method": source["method"],
             "skipped_non_english": source["skipped_non_english"],
             "n_reviews": n,
+            "app": source.get("app"),
         },
         "sentiment": {
             "overall": verdict(pct),
