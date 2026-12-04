@@ -1,6 +1,10 @@
 # textlens: Google Play review sentiment and topics
 
-NLP and Text Mining mini project. Paste a **Google Play app link** and the app:
+**Live site: https://textlens-one.vercel.app**
+
+Mini project for the **Samsung Innovation Campus (SIC)**, **Chapter 7: NLP and Text Mining**.
+
+Paste a **Google Play app link** and the app:
 
 1. **Scrapes** the app's 200 most relevant reviews from Google Play, each with its star rating
 2. **Cleans** the text (lowercase, remove noise, stopwords, lemmatize)
