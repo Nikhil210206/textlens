@@ -49,8 +49,9 @@
   segmented($("#source-switch"), (v) => {
     state.source = v;
     $("#url-block").hidden = v !== "url";
+    $("#file-block").hidden = v !== "file";
     $("#text-panel").hidden = v !== "text";
-    $(v === "url" ? "#url" : "#text").focus();
+    $({ url: "#url", file: "#file", text: "#text" }[v]).focus();
   });
   segmented($("#method-switch"), (v) => (state.method = v));
   const filterSwitch = segmented($("#filter-switch"), (v) => {
@@ -73,6 +74,21 @@
       $("#analyze-form").requestSubmit();
     })
   );
+
+  // saved page: show the chosen file's name
+  $("#file").addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    $("#file-name").textContent = f ? f.name : "Choose a saved product page (.html)";
+  });
+
+  // A saved Amazon page is 1 to 3 MB, mostly scripts and styles. Keep only the markup
+  // (and JSON-LD review data) so the upload stays well under the server's 4.5 MB limit.
+  async function readSavedPage(file) {
+    const doc = new DOMParser().parseFromString(await file.text(), "text/html");
+    doc.querySelectorAll('script:not([type="application/ld+json"]), style, noscript, svg, iframe, link[rel="stylesheet"], img')
+      .forEach((n) => n.remove());
+    return doc.documentElement.outerHTML;
+  }
 
   // ---------------- nav pill ----------------
   const nav = $(".navpill");
@@ -170,6 +186,11 @@
       const url = $("#url").value.trim();
       if (!url) return showError("Paste a link first.");
       payload.url = url;
+    } else if (state.source === "file") {
+      const file = $("#file").files[0];
+      if (!file) return showError("Choose a saved page first.");
+      payload.html = await readSavedPage(file);
+      if (payload.html.length > 4_000_000) return showError("That page is too big to send. Save it as \"Webpage, HTML only\" and try again.");
     } else {
       const text = $("#text").value.trim();
       if (text.split("\n").filter((l) => l.trim().split(/\s+/).length >= 3).length < 3)

@@ -286,8 +286,7 @@ def _reviews_from_amazon(soup):
 
 
 def scrape_reviews(url: str, timeout: int = 15) -> dict:
-    """Fetch a page and extract its reviews. Tries, in order:
-       Amazon review cards -> JSON-LD structured data -> microdata -> 'review' cards."""
+    """Fetch a page and extract its reviews (see parse_reviews)."""
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
 
@@ -296,16 +295,31 @@ def scrape_reviews(url: str, timeout: int = 15) -> dict:
     if response.status_code == 202 or len(response.content) < 500:
         raise EmptyPage("The website sent back an empty page. It is probably rate-limiting "
                         "scrapers: wait a minute and try again.")
-    if b"validateCaptcha" in response.content or b"Enter the characters you see below" in response.content:
+    return parse_reviews(response.content, url)
+
+
+def parse_saved_page(html: str) -> dict:
+    """A page the user saved from their own browser (Ctrl+S). Its address comes from
+    the page's canonical link, so the Amazon rules still apply."""
+    soup = BeautifulSoup(html, "html.parser")
+    link = soup.select_one('link[rel="canonical"]') or soup.select_one('meta[property="og:url"]')
+    url = (link.get("href") or link.get("content") or "") if link else ""
+    return parse_reviews(html.encode("utf-8"), url)
+
+
+def parse_reviews(html: bytes, url: str) -> dict:
+    """Extract the reviews from a page's HTML. Tries, in order:
+       Amazon review cards -> JSON-LD structured data -> microdata -> 'review' cards."""
+    if b"validateCaptcha" in html or b"Enter the characters you see below" in html:
         raise EmptyPage("Amazon showed a captcha instead of the page, which happens after "
                         "several quick requests. Wait a minute and try again.")
     # Pass bytes so BeautifulSoup reads the page's own charset (avoids "itâs" garbage)
-    soup = BeautifulSoup(response.content, "html.parser")
+    soup = BeautifulSoup(html, "html.parser")
     product = soup.select_one("#productTitle")
     title = (product or soup.title).get_text(strip=True) if (product or soup.title) else url
 
     attempts = [("Amazon review cards", _reviews_from_amazon(soup))]
-    if "amazon." in urlparse(url).netloc:
+    if "amazon." in urlparse(url).netloc or attempts[0][1]:
         # On Amazon only its own review cards are reviews; the rest of the page holds
         # rating widgets and AI summaries ("57 customers mention performance") that look
         # like reviews to the general finders below.
@@ -340,6 +354,35 @@ def scrape_reviews(url: str, timeout: int = 15) -> dict:
         "skipped_non_english": len(reviews) - len(english),
         "reviews": english[:MAX_REVIEWS],
     }
+
+
+SAVED_DIR = os.path.join(BASE_DIR, "saved")
+
+
+def _saved_key(url: str) -> str:
+    """amazon.in/dp/B0CHX1W1XY -> amazon-B0CHX1W1XY; other sites -> host + path."""
+    m = re.search(r"/(?:dp|gp/product)/([A-Z0-9]{10})", url)
+    if m:
+        return "amazon-" + m.group(1)
+    parts = urlparse(url if "://" in url else "https://" + url)
+    return re.sub(r"[^a-z0-9]+", "-", (parts.netloc + parts.path).lower().replace("www.", "")).strip("-")
+
+
+def save_copy(scraped: dict, saved_on: str) -> str:
+    """Store a scrape (run on a laptop) so the hosted site can show it when blocked."""
+    os.makedirs(SAVED_DIR, exist_ok=True)
+    path = os.path.join(SAVED_DIR, _saved_key(scraped["url"]) + ".json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({**scraped, "saved_on": saved_on}, f, ensure_ascii=False, indent=1)
+    return path
+
+
+def saved_copy(url: str) -> dict | None:
+    path = os.path.join(SAVED_DIR, _saved_key(url) + ".json")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def split_pasted(text: str) -> list[dict]:

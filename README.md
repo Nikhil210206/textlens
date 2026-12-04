@@ -20,6 +20,7 @@ ch7_sic/
 ├── train_model.py      Downloads the training reviews, trains the model, saves it
 ├── model/
 │   └── sentiment_lsa.joblib   the trained model (+ its test metrics)
+├── saved/              reviews of the sample products, for when a site blocks the hosted app
 ├── nltk_data/          WordNet, for lemmatizing and the English-language check
 ├── public/             The website
 │   ├── index.html
@@ -66,6 +67,11 @@ python3 train_model.py
 - Reviews not written in English (Hindi, Hinglish...) are skipped: a review counts as English when it
   uses Latin letters and at least 60% of its words are in the WordNet dictionary.
 - Amazon.in shows the **top 8–10 reviews** on a product page. Amazon.com hides reviews behind a sign-in.
+- **Saved page:** Amazon blocks requests from cloud servers (like Vercel), but not your own browser.
+  Save the product page (Ctrl+S / Cmd+S) and upload it: the same scraper reads its review cards and
+  stars. The browser strips scripts and styles first, so the upload stays small.
+- The three sample products have a copy of their reviews in `saved/`, scraped from a laptop on
+  4 Dec 2026. When the live request is blocked, the app uses that copy and says so.
 
 ### 2. Cleaning (`clean_text`)
 | Step | Example |
@@ -125,8 +131,9 @@ Notes:
 - The model and WordNet data ship with the code, because a Vercel function can't download files at
   runtime. The training data (`data/`) and `train_model.py` are excluded in `.vercelignore`.
 - `scikit-learn==1.6.1` and `numpy==1.26.4` are pinned to the versions used to train the model.
-- Amazon may show a captcha to cloud servers, or after many quick requests. The app says so; wait a
-  minute, or use **Paste reviews**.
+- Amazon and most review sites block requests from cloud servers, so on the hosted site a live link
+  usually fails. The app says so and points to **Saved page** or **Paste reviews**; the sample
+  buttons fall back to the copies in `saved/`. Run it locally to demo live scraping.
 
 ## Limitations
 - The model reads words, not meaning. Phrases that mostly appear in complaints in the training data

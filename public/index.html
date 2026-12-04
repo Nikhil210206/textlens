@@ -35,12 +35,13 @@
 
     <div class="hero-copy">
       <h1>what are buyers saying?</h1>
-      <p class="lead">Paste an Amazon.in product link. We pull out its reviews, clean them, and sort each one into positive, neutral or negative.</p>
+      <p class="lead">Paste an Amazon.in product link, or upload the product page saved from your browser. We pull out its reviews, clean them, and sort each one into positive, neutral or negative.</p>
 
       <form id="analyze-form" class="analyze" autocomplete="off">
         <div class="segmented" id="source-switch" role="radiogroup" aria-label="Input">
           <span class="seg-indicator" aria-hidden="true"></span>
           <button type="button" role="radio" aria-checked="true" data-value="url">Link</button>
+          <button type="button" role="radio" aria-checked="false" data-value="file">Saved page</button>
           <button type="button" role="radio" aria-checked="false" data-value="text">Paste reviews</button>
         </div>
 
@@ -55,7 +56,16 @@
             <button type="button" class="sample" data-url="https://www.amazon.in/dp/B0D78X544X">Redmi 13 5G</button>
             <button type="button" class="sample" data-url="https://www.consumeraffairs.com/online/amazon.html">Amazon as a store, 40 reviews</button>
           </p>
-          <p class="small hint">Amazon.in shows the top 8 to 10 reviews on a product page. Amazon.com hides them behind a sign-in, so use Amazon.in. Other shop-review sites with star ratings work too.</p>
+          <p class="small hint">Amazon.in shows the top 8 to 10 reviews on a product page. Amazon.com hides them behind a sign-in, so use Amazon.in. Other shop-review sites with star ratings work too. If Amazon turns the request away, use Saved page.</p>
+        </div>
+
+        <div id="file-block" hidden>
+          <label class="url-pill file-pill" id="file-pill">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M12 12v6"/><path d="m15 15-3-3-3 3"/></svg>
+            <span id="file-name">Choose a saved product page (.html)</span>
+            <input type="file" id="file" accept=".html,.htm,text/html" class="sr-only">
+          </label>
+          <p class="small hint">Amazon blocks requests from cloud servers, but not your own browser. Open the product on Amazon.in, press Ctrl+S (Cmd+S on a Mac), save it as a web page, and choose the file here. textlens reads its reviews and star ratings the same way.</p>
         </div>
 
         <label class="text-panel" id="text-panel" hidden>

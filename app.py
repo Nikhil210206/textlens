@@ -32,6 +32,7 @@ def get_bundle():
 class AnalyzeRequest(BaseModel):
     url: str | None = None
     text: str | None = None                 # optional: paste reviews, one per line
+    html: str | None = None                 # optional: a page saved from the user's browser
     topic_method: str = Field("LDA", pattern="^(LDA|LSA)$")
     n_topics: int = Field(4, ge=2, le=10)
     n_top_words: int = Field(8, ge=3, le=15)
@@ -60,6 +61,19 @@ def verdict(pct: dict) -> str:
     return "Mixed"
 
 
+def blocked_message(url: str, e: Exception) -> str:
+    host = urlparse(url if "://" in url else "https://" + url).netloc.replace("www.", "") or "The website"
+    if isinstance(e, requests.exceptions.HTTPError):
+        why = f"{host} turned the request away (error {e.response.status_code})."
+    elif isinstance(e, nlp.EmptyPage):
+        why = str(e)
+    else:
+        why = f"Could not reach {host} ({type(e).__name__})."
+    return (why + " Amazon and most review sites block requests from cloud servers like the one "
+            "this site runs on. Save the product page from your browser (Ctrl+S, or Cmd+S on a "
+            "Mac) and upload it under Saved page, or paste the reviews.")
+
+
 @app.post("/api/analyze")
 def analyze(req: AnalyzeRequest):
     # ---------- 1. Get the reviews (scrape or pasted) ----------
@@ -67,20 +81,27 @@ def analyze(req: AnalyzeRequest):
         source = {"url": None, "title": "Pasted reviews", "method": "pasted text, one review per line",
                   "skipped_non_english": 0,
                   "reviews": nlp.split_pasted(req.text)}
-    elif req.url and req.url.strip():
+    elif req.html and req.html.strip():
         try:
-            source = nlp.scrape_reviews(req.url.strip())
-        except requests.exceptions.HTTPError as e:
-            raise HTTPException(400, f"The website said no (error {e.response.status_code}). "
-                                     "Sites like Flipkart, Yelp and Trustpilot block scrapers. "
-                                     "Try another link or paste the reviews.")
-        except nlp.EmptyPage as e:
-            raise HTTPException(400, str(e))
-        except requests.exceptions.RequestException as e:
-            raise HTTPException(400, f"Could not reach the website ({type(e).__name__}). "
-                                     "Check the link and try again.")
+            source = nlp.parse_saved_page(req.html)
+        except nlp.EmptyPage:
+            raise HTTPException(400, "That file is Amazon's captcha page, not the product. Open the "
+                                     "product in your browser, then save it again.")
+        source["method"] = "saved page's " + source["method"] if source["method"] else ""
+    elif req.url and req.url.strip():
+        url = req.url.strip()
+        try:
+            source = nlp.scrape_reviews(url)
+        except (requests.exceptions.RequestException, nlp.EmptyPage) as e:
+            # Amazon and most review sites turn away requests from cloud servers, which is
+            # where this site runs. The sample products have a copy saved on a laptop.
+            source = nlp.saved_copy(url)
+            if source is None:
+                raise HTTPException(400, blocked_message(url, e))
+            source["method"] = (f"{source['method']} of a copy saved on {source['saved_on']}, "
+                                "because the website blocked the live request")
     else:
-        raise HTTPException(400, "Enter a link or paste some reviews.")
+        raise HTTPException(400, "Enter a link, upload a saved page or paste some reviews.")
 
     reviews = source["reviews"]
     if len(reviews) < 3:
