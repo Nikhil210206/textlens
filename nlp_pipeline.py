@@ -1,19 +1,21 @@
 """
-NLP pipeline for the Web Sentiment & Topic Analyzer.
+NLP pipeline for textlens: review sentiment and topics.
 
 Steps
 -----
-1. scrape_url()        -> download a web page and pull out readable text
-2. split_sentences()   -> break the text into sentences (our "documents")
-3. clean_text()        -> lowercase, remove noise, stopwords, lemmatize
-4. train_sentiment()   -> TF-IDF  ->  LSA (TruncatedSVD)  ->  Logistic Regression
-5. vader_sentiment()   -> lexicon-based sentiment (for comparison)
-6. topic_model()       -> LDA or LSA topic modelling on the scraped sentences
+1. scrape_reviews()    -> download a page and pull out the reviews (and star ratings if present)
+2. clean_text()        -> lowercase, remove noise, stopwords, lemmatize
+3. train_sentiment()   -> TF-IDF  ->  LSA (TruncatedSVD)  ->  Logistic Regression
+                          3 classes: Positive / Neutral / Negative, trained on star-rated reviews
+4. predict_sentiment() -> label + confidence for every review
+5. topic_model()       -> LDA or LSA topic modelling on the reviews
 """
 
+import json
 import os
 import re
 from collections import Counter
+from urllib.parse import urlparse
 
 import joblib
 import numpy as np
@@ -29,7 +31,6 @@ from sklearn.feature_extraction.text import (
 )
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
-from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 
 
@@ -42,89 +43,321 @@ NLTK_DIR = os.path.join(BASE_DIR, "nltk_data")
 MODEL_PATH = os.path.join(BASE_DIR, "model", "sentiment_lsa.joblib")
 nltk.data.path.insert(0, NLTK_DIR)
 
+LABELS = ["Negative", "Neutral", "Positive"]
+MAX_REVIEWS = 300
+
 
 # ---------------------------------------------------------------------------
-# 1. Scraping
+# 1. Scraping reviews
 # ---------------------------------------------------------------------------
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-    )
+    ),
+    "Accept-Language": "en-US,en;q=0.9",
 }
 
-NOISE_TAGS = ["script", "style", "noscript", "header", "footer", "nav",
-              "aside", "form", "svg", "iframe", "button"]
+# Elements whose class / id / data attributes look like a review card
+REVIEW_ATTR = re.compile(r"review|comment|testimonial", re.I)
+# Words in class names that mark the bits *around* a review (author, date, stars, buttons...)
+NOISE_TOKEN = re.compile(
+    r"summary|histogram|count|filter|sort|button|btn|write|form|nav|menu|header|hdr|"
+    r"footer|stars?|avatar|author|aut|date|dt|time|title|meta|reply|replies|pagination|"
+    r"helpful|vote|report|profile|badge|image|img|photo|thumb|tags?|actions?|rating|rtg|"
+    r"score|follow|share|like|likes|response",
+    re.I,
+)
+RATING_TEXT = re.compile(r"(\d(?:\.\d)?)\s*(?:out of|of|/)\s*(5|10)\b", re.I)
 
 
-def scrape_url(url: str, timeout: int = 15) -> dict:
-    """Fetch a URL and return its title, the readable text blocks and raw HTML size."""
+class EmptyPage(Exception):
+    """The site answered but sent no content (usually rate limiting a scraper)."""
+
+
+def _tokens(el):
+    """Class / id / data-* values split into words: 'ReviewerProfile__avatar' -> Reviewer, Profile, avatar."""
+    parts = el.get("class", []) + [el.get("id") or "", el.get("data-testid") or "", el.get("data-hook") or ""]
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", " ".join(parts))
+    return [t for t in re.split(r"[\s_\-:]+", text) if t]
+
+
+def _is_noise(el):
+    return el.name in ("button", "time", "nav", "footer") or any(
+        NOISE_TOKEN.fullmatch(t) for t in _tokens(el))
+
+
+_english_words = {}
+
+
+def _is_english_word(word):
+    if word not in _english_words:
+        try:
+            from nltk.corpus import wordnet
+            _english_words[word] = word in ENGLISH_STOP_WORDS or bool(wordnet.synsets(word))
+        except LookupError:
+            _english_words[word] = True
+    return _english_words[word]
+
+
+def _looks_english(text):
+    """
+    Our model is English-only. A review counts as English when it is written in Latin
+    letters and most of its words are in the WordNet dictionary. Short reviews like
+    "Good quality, reasonable price" pass; Hindi, Hinglish or Portuguese do not.
+    """
+    letters = [c for c in text if c.isalpha()]
+    if letters and sum(c.isascii() for c in letters) / len(letters) < 0.7:
+        return False
+    words = [w for w in re.findall(r"[a-z]+", text.lower()) if len(w) > 2]
+    if len(words) < 3:
+        return True
+    return sum(_is_english_word(w) for w in words) / len(words) >= 0.6
+
+
+def stars_to_label(stars):
+    """Convert a 1-5 star rating to a sentiment label (the same rule used for training)."""
+    if stars is None:
+        return None
+    if stars < 2.5:
+        return "Negative"
+    if stars < 3.5:
+        return "Neutral"
+    return "Positive"
+
+
+def _to_stars(value, best=5):
+    """Normalise any rating (e.g. 8/10) to a 1-5 star scale."""
+    try:
+        value, best = float(value), float(best or 5)
+        return round(value / best * 5, 1) if best > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _words(text):
+    return len(text.split())
+
+
+def _reviews_from_json_ld(soup):
+    """Reviews embedded as schema.org JSON-LD (used by many shops for Google rich results)."""
+    found = []
+
+    def walk(node):
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            types = node.get("@type", [])
+            types = types if isinstance(types, list) else [types]
+            if "Review" in types:
+                body = node.get("reviewBody") or node.get("description") or node.get("text") or ""
+                body = BeautifulSoup(str(body), "html.parser").get_text(" ", strip=True)
+                rating = node.get("reviewRating") or {}
+                stars = None
+                if isinstance(rating, dict):
+                    stars = _to_stars(rating.get("ratingValue"), rating.get("bestRating", 5))
+                if _words(body) >= 3:
+                    found.append({"text": body, "stars": stars})
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    walk(value)
+
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            walk(json.loads(script.string or ""))
+        except (json.JSONDecodeError, TypeError):
+            continue
+    return found
+
+
+def _main_text(card):
+    """
+    The review text inside a card, without the author, date, stars and buttons around it.
+    Walk down from the card into whichever child holds most (80%+) of the card's real
+    sentences, and stop when no single child does.
+    """
+    noise = {id(e) for e in card.find_all(True) if _is_noise(e)}
+
+    def sentence_words(el):
+        total = 0
+        for s in el.find_all(string=True):
+            n = len(s.split())
+            if n >= 5 and not any(id(p) in noise for p in s.parents if p is not card):
+                total += n
+        return total
+
+    target = sentence_words(card)
+    if target == 0:  # very short review: take the longest piece of text
+        strings = [s.strip() for s in card.find_all(string=True) if s.strip()]
+        return max(strings, key=len, default="")
+    node = card
+    while True:
+        nxt = next((c for c in node.find_all(True, recursive=False)
+                    if sentence_words(c) >= 0.8 * target), None)
+        if nxt is None:
+            return node.get_text(" ", strip=True)
+        node = nxt
+
+
+def _rating_in(card):
+    """A star rating inside a card: schema.org ratingValue, or text like '4 out of 5'."""
+    value = card.select_one('[itemprop="ratingValue"]')
+    if value:
+        best = card.select_one('[itemprop="bestRating"]')
+        stars = _to_stars(value.get("content") or value.get_text(strip=True),
+                          (best.get("content") or best.get_text(strip=True)) if best else 5)
+        if stars:
+            return stars
+    for tag in [card, *card.find_all(True)]:
+        for attr in ("aria-label", "title", "alt", "data-rating"):
+            text = tag.get(attr)
+            if isinstance(text, str):
+                m = RATING_TEXT.search(text)
+                if m and float(m.group(1)) > 0:  # 0 = an empty "rate this" widget
+                    return _to_stars(m.group(1), m.group(2))
+    return None
+
+
+def _reviews_from_microdata(soup):
+    """Cards marked up as schema.org Review (itemtype=".../Review")."""
+    found = []
+    for card in soup.find_all(attrs={"itemtype": re.compile(r"schema\.org/Review$", re.I)}):
+        body = card.select_one('[itemprop="reviewBody"]')
+        text = body.get_text(" ", strip=True) if body else _main_text(card)
+        found.append({"text": text, "stars": _rating_in(card)})
+    return found
+
+
+def _reviews_from_cards(soup):
+    """
+    Heuristic for everything else: a review list is a set of repeating 'cards' whose
+    class / id / data-testid mentions review or comment (ReviewCard, review-card, ...).
+    """
+    def signature(el):
+        return (el.name, tuple(sorted(el.get("class", []))), el.get("data-testid"))
+
+    candidates = [el for el in soup.find_all(True)
+                  if REVIEW_ATTR.search(" ".join(_tokens(el))) and not _is_noise(el)]
+    counts = Counter(signature(el) for el in candidates)
+    repeating = [el for el in candidates if counts[signature(el)] >= 3]
+
+    # Keep the outermost cards (the whole review), not the parts inside them
+    ids = set(map(id, repeating))
+    cards = [el for el in repeating if not any(id(p) in ids for p in el.parents)]
+    return [{"text": _main_text(card), "stars": _rating_in(card)} for card in cards]
+
+
+def _dedupe(items):
+    seen, out = set(), []
+    for r in items:
+        key = re.sub(r"\s+", " ", r["text"]).strip().lower()
+        if _words(key) >= 2 and key not in seen:
+            seen.add(key)
+            out.append({**r, "text": re.sub(r"\s+", " ", r["text"]).strip()})
+    return out
+
+
+def _reviews_from_amazon(soup):
+    """
+    Amazon product pages mark every review with data-hook attributes:
+      data-hook="review"              one review card
+      data-hook="review-star-rating"  "5 out of 5 stars"
+      data-hook="reviewTitle"         the headline
+      data-hook="review-body" / "reviewRichContentContainer"   the text
+    """
+    found = []
+    for card in soup.select('[data-hook="review"]'):
+        title = card.select_one('[data-hook="reviewTitle"], [data-hook="review-title"]')
+        body = card.select_one('[data-hook="reviewRichContentContainer"], [data-hook="review-body"]')
+        if not body:
+            continue
+        title_text = title.get_text(" ", strip=True).strip("“”\"") if title else ""
+        title_text = re.sub(r"^\d(\.\d)? out of 5 stars\s*", "", title_text)
+        body_text = re.sub(r"\s*Read (more|less)\s*", " ", body.get_text(" ", strip=True)).strip()
+        stars_el = card.select_one('[data-hook="review-star-rating"], [data-hook="cmps-review-star-rating"]')
+        m = RATING_TEXT.search(stars_el.get_text(" ", strip=True)) if stars_el else None
+        found.append({
+            # The headline is part of the opinion ("Worth every penny!"), so keep it
+            "text": f"{title_text}. {body_text}" if title_text else body_text,
+            "stars": _to_stars(m.group(1), m.group(2)) if m else None,
+        })
+    return found
+
+
+def scrape_reviews(url: str, timeout: int = 15) -> dict:
+    """Fetch a page and extract its reviews. Tries, in order:
+       Amazon review cards -> JSON-LD structured data -> microdata -> 'review' cards."""
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
 
     response = requests.get(url, headers=HEADERS, timeout=timeout)
     response.raise_for_status()
+    if response.status_code == 202 or len(response.content) < 500:
+        raise EmptyPage("The website sent back an empty page. It is probably rate-limiting "
+                        "scrapers: wait a minute and try again.")
+    if b"validateCaptcha" in response.content or b"Enter the characters you see below" in response.content:
+        raise EmptyPage("Amazon showed a captcha instead of the page, which happens after "
+                        "several quick requests. Wait a minute and try again.")
+    # Pass bytes so BeautifulSoup reads the page's own charset (avoids "itâs" garbage)
+    soup = BeautifulSoup(response.content, "html.parser")
+    product = soup.select_one("#productTitle")
+    title = (product or soup.title).get_text(strip=True) if (product or soup.title) else url
 
-    soup = BeautifulSoup(response.text, "html.parser")
-    title = soup.title.get_text(strip=True) if soup.title else url
+    attempts = [("Amazon review cards", _reviews_from_amazon(soup))]
+    if "amazon." in urlparse(url).netloc:
+        # On Amazon only its own review cards are reviews; the rest of the page holds
+        # rating widgets and AI summaries ("57 customers mention performance") that look
+        # like reviews to the general finders below.
+        english = [r for r in _dedupe(attempts[0][1]) if _looks_english(r["text"])]
+        return {"url": url, "title": title, "method": attempts[0][0],
+                "skipped_non_english": len(_dedupe(attempts[0][1])) - len(english),
+                "reviews": english[:MAX_REVIEWS]}
 
-    # Remove parts of the page that are not real content
-    for tag in soup(NOISE_TAGS):
+    attempts.append(("structured data (JSON-LD)", _reviews_from_json_ld(soup)))
+    for tag in soup(["script", "style", "noscript", "svg", "iframe", "nav", "header", "footer"]):
         tag.decompose()
-    # Remove citations / reference lists / navigation boxes (common on Wikipedia, blogs)
-    for tag in soup.select(".reference, .references, .reflist, .refbegin, .navbox, "
-                           ".mw-editsection, .citation, sup, cite, .sidebar, .infobox"):
-        tag.decompose()
+    attempts.append(("structured data (microdata)", _reviews_from_microdata(soup)))
+    attempts.append(("review cards on the page", _reviews_from_cards(soup)))
 
-    # Prefer the main article area if the page has one
-    root = soup.find("article") or soup.find("main") or soup.body or soup
+    method, reviews = "", []
+    for name, found in attempts:
+        found = [r for r in _dedupe(found) if _words(r["text"]) >= 4]
+        if len(found) >= 3:
+            method, reviews = name, found
+            break
+        # one or two reviews are only trusted when the page labels them itself
+        if name != "review cards on the page" and len(found) > len(reviews):
+            method, reviews = name, found
 
-    blocks = []
-    for el in root.find_all(["h1", "h2", "h3", "p", "li", "blockquote", "td"]):
-        text = el.get_text(" ", strip=True)
-        if len(text.split()) >= 4:          # skip tiny menu items / labels
-            blocks.append(text)
-
-    # Remove duplicate blocks while keeping order
-    seen, unique_blocks = set(), []
-    for b in blocks:
-        if b not in seen:
-            seen.add(b)
-            unique_blocks.append(b)
-
+    # No fallback to the page's paragraphs: a product description is not a review.
+    # If nothing is found, the caller says so.
+    english = [r for r in reviews if _looks_english(r["text"])]
     return {
         "url": url,
         "title": title,
-        "blocks": unique_blocks,
-        "raw_text": "\n".join(unique_blocks),
-        "html_chars": len(response.text),
+        "method": method,
+        "skipped_non_english": len(reviews) - len(english),
+        "reviews": english[:MAX_REVIEWS],
     }
 
 
-# ---------------------------------------------------------------------------
-# 2. Sentence splitting
-# ---------------------------------------------------------------------------
-def split_sentences(text: str, min_words: int = 5) -> list[str]:
-    """Split text into sentences using punctuation (no extra downloads needed)."""
-    text = re.sub(r"\s+", " ", text.replace("\n", ". "))
-    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'“(])", text)
-    sentences = []
-    for s in parts:
-        s = s.strip(" .")
-        if len(s.split()) >= min_words:
-            sentences.append(s)
-    return sentences
+def split_pasted(text: str) -> list[dict]:
+    """Pasted text: one review per line (or per sentence if it is one paragraph)."""
+    lines = [l.strip() for l in text.splitlines() if _words(l) >= 3]
+    if len(lines) < 2:
+        lines = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if _words(s) >= 3]
+    return _dedupe([{"text": l, "stars": None} for l in lines])[:MAX_REVIEWS]
 
 
 # ---------------------------------------------------------------------------
-# 3. Text cleaning
+# 2. Text cleaning
 # ---------------------------------------------------------------------------
-# Keep negation words: "not good" must stay negative for sentiment!
+# Keep negation words: "not good" must stay negative!
 NEGATIONS = {"no", "not", "nor", "never", "none", "nothing", "cannot"}
-# Extra "web noise" words that are not useful for analysis
-WEB_STOP_WORDS = {"doi", "pp", "et", "al", "isbn", "issn", "pmid", "archived", "retrieved",
-                  "original", "vol", "http", "https", "www", "com", "html", "click",
-                  "cookie", "cookies", "subscribe", "newsletter", "login", "sign"}
+WEB_STOP_WORDS = {"doi", "pp", "et", "al", "isbn", "archived", "retrieved", "http", "https",
+                  "www", "com", "html", "click", "read", "review", "reviews", "product",
+                  "item", "star", "stars", "helpful", "report", "verified", "purchase"}
 STOP_WORDS = (set(ENGLISH_STOP_WORDS) | WEB_STOP_WORDS) - NEGATIONS
 
 _lemmatizer = None
@@ -153,8 +386,9 @@ def clean_text(text: str, remove_stopwords: bool = True, lemmatize: bool = True)
       3. remove URLs, e-mails, HTML entities
       4. keep only letters (drops numbers & punctuation)
       5. tokenize on whitespace
-      6. remove stopwords (but keep negations) and 1-letter tokens
-      7. lemmatize (running -> running, cars -> car)
+      6. remove stopwords (keeping negations) - used for topics and word counts.
+         The sentiment model keeps every word: "but", "only", "too" signal mixed reviews.
+      7. lemmatize ("batteries" -> "battery")
     """
     text = text.lower()
     text = re.sub(r"n't\b", " not", text)
@@ -171,63 +405,52 @@ def clean_text(text: str, remove_stopwords: bool = True, lemmatize: bool = True)
     return " ".join(tokens)
 
 
-def word_frequencies(cleaned_docs: list[str], top_n: int = 25) -> pd.DataFrame:
+def clean_for_sentiment(text: str) -> str:
+    return clean_text(text, remove_stopwords=False)
+
+
+def word_frequencies(cleaned_docs: list[str], top_n: int = 20) -> pd.DataFrame:
     counts = Counter(w for doc in cleaned_docs for w in doc.split() if w not in NEGATIONS)
     return pd.DataFrame(counts.most_common(top_n), columns=["word", "count"])
 
 
 # ---------------------------------------------------------------------------
-# 4. Sentiment classifier:  TF-IDF -> LSA -> Logistic Regression
+# 3. Sentiment classifier:  TF-IDF -> LSA -> Logistic Regression (3 classes)
 # ---------------------------------------------------------------------------
-def load_training_data() -> pd.DataFrame:
-    """NLTK 'sentence_polarity': 5,331 positive + 5,331 negative review sentences."""
-    from nltk.corpus import sentence_polarity
-
-    rows = []
-    for label in ("pos", "neg"):
-        for sent in sentence_polarity.sents(categories=label):
-            rows.append((" ".join(sent), "Positive" if label == "pos" else "Negative"))
-    return pd.DataFrame(rows, columns=["text", "label"])
-
-
-def train_sentiment(n_components: int = 500, random_state: int = 42) -> dict:
-    """Train the LSA sentiment classifier and return the model plus its evaluation."""
-    df = load_training_data()
-    df["clean"] = df["text"].apply(clean_text)
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        df["clean"], df["label"], test_size=0.2, random_state=random_state,
-        stratify=df["label"],
-    )
+def train_sentiment(train_df: pd.DataFrame, test_df: pd.DataFrame,
+                    n_components: int = 400, random_state: int = 42) -> dict:
+    """train_df / test_df have columns 'text' and 'label' (Negative / Neutral / Positive)."""
+    X_train = train_df["text"].map(clean_for_sentiment)
+    X_test = test_df["text"].map(clean_for_sentiment)
 
     model = Pipeline([
-        ("tfidf", TfidfVectorizer(min_df=2, sublinear_tf=True)),
+        ("tfidf", TfidfVectorizer(ngram_range=(1, 2), min_df=3, sublinear_tf=True,
+                                  max_features=15000)),
         ("lsa", TruncatedSVD(n_components=n_components, random_state=random_state)),
-        ("clf", LogisticRegression(max_iter=2000, C=2.0)),
+        ("clf", LogisticRegression(max_iter=3000, C=2.0)),
     ])
-    model.fit(X_train, y_train)
-    # Not needed for prediction; removing it keeps the saved model small
+    model.fit(X_train, train_df["label"])
+    # Not needed for prediction; removing / shrinking these keeps the saved model small
     model.named_steps["tfidf"].stop_words_ = None
     lsa = model.named_steps["lsa"]
     lsa.components_ = lsa.components_.astype(np.float32)
 
     y_pred = model.predict(X_test)
-    labels = ["Negative", "Positive"]
-    report = classification_report(y_test, y_pred, output_dict=True)
+    report = classification_report(test_df["label"], y_pred, output_dict=True)
     return {
         "model": model,
         "metrics": {
-            "accuracy": round(float(accuracy_score(y_test, y_pred)), 4),
-            "precision": {l: round(report[l]["precision"], 3) for l in labels},
-            "recall": {l: round(report[l]["recall"], 3) for l in labels},
-            "f1": {l: round(report[l]["f1-score"], 3) for l in labels},
-            "confusion_matrix": confusion_matrix(y_test, y_pred, labels=labels).tolist(),
-            "labels": labels,
-            "n_train": int(len(X_train)),
-            "n_test": int(len(X_test)),
+            "accuracy": round(float(accuracy_score(test_df["label"], y_pred)), 4),
+            "precision": {l: round(report[l]["precision"], 3) for l in LABELS},
+            "recall": {l: round(report[l]["recall"], 3) for l in LABELS},
+            "f1": {l: round(report[l]["f1-score"], 3) for l in LABELS},
+            "confusion_matrix": confusion_matrix(test_df["label"], y_pred, labels=LABELS).tolist(),
+            "labels": LABELS,
+            "n_train": int(len(train_df)),
+            "n_test": int(len(test_df)),
             "lsa_components": n_components,
-            "explained_variance": round(float(
-                model.named_steps["lsa"].explained_variance_ratio_.sum()), 4),
+            "vocabulary": int(len(model.named_steps["tfidf"].vocabulary_)),
+            "explained_variance": round(float(lsa.explained_variance_ratio_.sum()), 4),
         },
     }
 
@@ -241,62 +464,45 @@ def load_model(path: str = MODEL_PATH) -> dict:
     return joblib.load(path)
 
 
-def predict_sentiment(model, cleaned_docs: list[str], neutral_band: float = 0.1) -> pd.DataFrame:
-    """
-    Predict Positive / Negative with probabilities.
-    If P(positive) is within +/- neutral_band of 0.5 we call it Neutral.
-    """
+def predict_sentiment(model, texts: list[str]) -> pd.DataFrame:
+    """Label, confidence and the probability of each class, for every review."""
+    proba = model.predict_proba([clean_for_sentiment(t) for t in texts])
     classes = list(model.classes_)
-    proba = model.predict_proba(cleaned_docs)[:, classes.index("Positive")]
-    labels = np.where(
-        proba >= 0.5 + neutral_band, "Positive",
-        np.where(proba <= 0.5 - neutral_band, "Negative", "Neutral"),
-    )
-    return pd.DataFrame({"lsa_label": labels, "lsa_pos_prob": proba.round(3)})
+    df = pd.DataFrame(proba, columns=classes)[LABELS].round(3)
+    df["label"] = df[LABELS].idxmax(axis=1)
+    df["confidence"] = df[LABELS].max(axis=1)
+    return df
 
 
 # ---------------------------------------------------------------------------
-# 5. VADER (lexicon based) sentiment - used as a comparison
-# ---------------------------------------------------------------------------
-_vader = None
-
-
-def vader_sentiment(raw_sentences: list[str]) -> pd.DataFrame:
-    global _vader
-    if _vader is None:
-        from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
-        _vader = SentimentIntensityAnalyzer()
-    scores = [_vader.polarity_scores(s)["compound"] for s in raw_sentences]
-    labels = ["Positive" if c >= 0.05 else "Negative" if c <= -0.05 else "Neutral"
-              for c in scores]
-    return pd.DataFrame({"vader_label": labels, "vader_compound": scores})
-
-
-# ---------------------------------------------------------------------------
-# 6. Topic modelling: LDA or LSA
+# 4. Topic modelling: LDA or LSA
 # ---------------------------------------------------------------------------
 def topic_model(cleaned_docs: list[str], method: str = "LDA",
-                n_topics: int = 5, n_top_words: int = 10,
+                n_topics: int = 5, n_top_words: int = 8,
                 random_state: int = 42) -> dict:
     """
     LDA : Bag-of-words counts  -> LatentDirichletAllocation (probabilistic topics)
     LSA : TF-IDF               -> TruncatedSVD (SVD of the term-document matrix)
     Returns the top words of every topic and the dominant topic of every document.
     """
-    # For topics we drop negation words too - they carry no topic meaning
+    # Negation words carry no topic meaning
     docs = [" ".join(w for w in d.split() if w not in NEGATIONS) for d in cleaned_docs]
     keep = [i for i, d in enumerate(docs) if d.strip()]
     docs = [docs[i] for i in keep]
 
     min_df = 2 if len(docs) >= 40 else 1
+    # Words in more than half the reviews (usually the product's own name) say nothing
+    # about what separates one topic from another
+    max_df = 0.5 if len(docs) >= 10 else 1.0
     if method == "LDA":
-        vectorizer = CountVectorizer(min_df=min_df, max_df=0.9)
+        vectorizer = CountVectorizer(min_df=min_df, max_df=max_df)
     else:
-        vectorizer = TfidfVectorizer(min_df=min_df, max_df=0.9, sublinear_tf=True)
+        vectorizer = TfidfVectorizer(min_df=min_df, max_df=max_df, sublinear_tf=True)
 
     dtm = vectorizer.fit_transform(docs)
     vocab = np.array(vectorizer.get_feature_names_out())
-    n_topics = max(2, min(n_topics, dtm.shape[0] - 1, dtm.shape[1] - 1))
+    # Few reviews can't support many topics
+    n_topics = max(2, min(n_topics, len(docs) // 3, dtm.shape[1] - 1))
 
     if method == "LDA":
         model = LatentDirichletAllocation(
@@ -318,13 +524,8 @@ def topic_model(cleaned_docs: list[str], method: str = "LDA",
         })
 
     dominant = np.full(len(cleaned_docs), -1)
-    strength = np.zeros(len(cleaned_docs))
-    if method == "LDA":
-        dominant[keep] = doc_topic.argmax(axis=1)
-        strength[keep] = doc_topic.max(axis=1)
-    else:
-        dominant[keep] = np.abs(doc_topic).argmax(axis=1)
-        strength[keep] = np.abs(doc_topic).max(axis=1)
+    scores = np.abs(doc_topic) if method == "LSA" else doc_topic
+    dominant[keep] = scores.argmax(axis=1)
 
     extra = {}
     if method == "LSA":
@@ -337,7 +538,6 @@ def topic_model(cleaned_docs: list[str], method: str = "LDA",
         "n_topics": n_topics,
         "topics": topics,
         "dominant_topic": [f"Topic {t + 1}" if t >= 0 else "—" for t in dominant],
-        "topic_strength": strength.round(3),
         "dtm_shape": dtm.shape,
         **extra,
     }

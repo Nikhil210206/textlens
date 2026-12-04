@@ -226,6 +226,14 @@ h3 {
 .stepper button:hover { background: rgba(26, 28, 27, 0.06); }
 .stepper output { min-width: 76px; text-align: center; font-size: 15px; font-weight: 500; }
 
+.samples { margin: var(--space-3) 0 0; font-size: 15px; font-weight: 500; color: var(--ink-dim); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.sample {
+  border: 1px solid var(--line); background: transparent; cursor: pointer;
+  padding: 6px 14px; border-radius: var(--radius-pill); font-size: 14px; font-weight: 500; color: var(--ink);
+  transition: background var(--dur-fast) var(--ease-settle), border-color var(--dur-fast);
+}
+.sample:hover { background: var(--pill); border-color: var(--ink); }
+
 .status { margin: 0; min-height: 1.5em; font-size: 15px; font-weight: 500; color: var(--ink-dim); }
 .status.is-error { color: var(--danger); }
 
@@ -271,8 +279,21 @@ h3 {
 .quotes li { font-size: 18px; }
 .quotes .meta, .sentences .meta, .before-after .meta { display: block; margin-top: var(--space-2); }
 
-.sentences li { display: grid; grid-template-columns: 1fr auto; gap: var(--space-4); align-items: start; }
-.sentences .text { max-width: 75ch; }
+.group-lead { margin: 0 0 var(--space-4); max-width: 65ch; color: var(--ink-dim); }
+
+.reviews li { display: grid; grid-template-columns: 1fr 220px; gap: var(--space-5); align-items: start; }
+.reviews .text {
+  max-width: 75ch; cursor: pointer;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.reviews .text.open { display: block; }
+.reviews .meta { display: block; margin-top: var(--space-2); }
+.verdict-cell { display: grid; gap: var(--space-2); justify-items: start; }
+.prob { display: flex; width: 100%; height: 6px; border-radius: var(--radius-pill); overflow: hidden; background: var(--line); }
+.prob span { height: 100%; }
+.prob .Positive { background: var(--positive); }
+.prob .Neutral { background: rgba(26, 28, 27, 0.3); }
+.prob .Negative { background: var(--danger); }
 .label {
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
   font-size: 14px; font-weight: 500; padding: 4px 12px; border-radius: var(--radius-pill);
@@ -364,6 +385,9 @@ h3 {
   .split, .before-after li { grid-template-columns: 1fr; }
   .steps li { grid-template-columns: 1fr; gap: var(--space-1); }
   .topics li { grid-template-columns: 1fr; gap: var(--space-3); }
+  .reviews li { grid-template-columns: 1fr; gap: var(--space-3); }
+  .matrix td { font-size: 24px; }
+  .matrix thead th { font-size: 13px; }
   .stack-row { grid-template-columns: 1fr; gap: var(--space-2); }
   .stack-meta { grid-column: 1; }
   .bars li { grid-template-columns: 110px 1fr 44px; }
@@ -371,3 +395,7 @@ h3 {
   .capsule { width: 160px; height: 240px; }
   .capsule-text { font-size: 26px; }
 }
+
+/* long review text: show five lines */
+.text-clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.hint { margin: var(--space-2) 0 0; max-width: 70ch; }

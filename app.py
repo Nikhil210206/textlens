@@ -1,11 +1,12 @@
 """
-FastAPI backend for the Web Sentiment & Topic Analyzer.
+FastAPI backend for textlens: review sentiment and topics.
 
 Run locally:   uvicorn app:app --reload      ->  http://127.0.0.1:8000
 On Vercel:     this file is detected automatically as the Python (FastAPI) entrypoint.
 """
 
 import os
+from urllib.parse import urlparse
 
 import numpy as np
 import requests
@@ -15,10 +16,10 @@ from pydantic import BaseModel, Field
 
 import nlp_pipeline as nlp
 
-app = FastAPI(title="Web Sentiment & Topic Analyzer")
+app = FastAPI(title="textlens")
 
-MAX_SENTENCES = 500
-_bundle = None  # trained model + metrics, loaded once per server instance
+LABELS = nlp.LABELS  # Negative, Neutral, Positive
+_bundle = None       # trained model + metrics, loaded once per server instance
 
 
 def get_bundle():
@@ -30,11 +31,10 @@ def get_bundle():
 
 class AnalyzeRequest(BaseModel):
     url: str | None = None
-    text: str | None = None                 # optional: paste text if a site blocks scraping
+    text: str | None = None                 # optional: paste reviews, one per line
     topic_method: str = Field("LDA", pattern="^(LDA|LSA)$")
-    n_topics: int = Field(5, ge=2, le=10)
+    n_topics: int = Field(4, ge=2, le=10)
     n_top_words: int = Field(8, ge=3, le=15)
-    neutral_band: float = Field(0.1, ge=0.0, le=0.3)
 
 
 @app.get("/api/health")
@@ -47,119 +47,138 @@ def model_info():
     return get_bundle()["metrics"]
 
 
-def _overall(counts: dict) -> str:
-    """Overall verdict from the sentence counts (neutral-heavy pages are 'Neutral')."""
-    pos, neg, neu = counts["Positive"], counts["Negative"], counts["Neutral"]
-    total = pos + neg + neu
-    if total == 0 or neu / total >= 0.7:
-        return "Neutral"
-    net = (pos - neg) / max(pos + neg, 1)
-    if net >= 0.2:
-        return "Positive"
-    if net <= -0.2:
-        return "Negative"
+def verdict(pct: dict) -> str:
+    pos, neg = pct["Positive"], pct["Negative"]
+    if pos >= 60:
+        return "Mostly positive"
+    if neg >= 60:
+        return "Mostly negative"
+    if pos - neg >= 15:
+        return "Leaning positive"
+    if neg - pos >= 15:
+        return "Leaning negative"
     return "Mixed"
 
 
 @app.post("/api/analyze")
 def analyze(req: AnalyzeRequest):
-    # ---------- 1. Get the text (scrape or pasted) ----------
+    # ---------- 1. Get the reviews (scrape or pasted) ----------
     if req.text and req.text.strip():
-        source = {"url": None, "title": "Pasted text", "raw_text": req.text,
-                  "blocks": req.text.split("\n"), "html_chars": None}
+        source = {"url": None, "title": "Pasted reviews", "method": "pasted text, one review per line",
+                  "skipped_non_english": 0,
+                  "reviews": nlp.split_pasted(req.text)}
     elif req.url and req.url.strip():
         try:
-            source = nlp.scrape_url(req.url.strip())
+            source = nlp.scrape_reviews(req.url.strip())
         except requests.exceptions.HTTPError as e:
-            raise HTTPException(400, f"The website returned an error: {e.response.status_code}. "
-                                     "Some sites block scrapers - try another link or paste the text.")
+            raise HTTPException(400, f"The website said no (error {e.response.status_code}). "
+                                     "Sites like Flipkart, Yelp and Trustpilot block scrapers. "
+                                     "Try another link or paste the reviews.")
+        except nlp.EmptyPage as e:
+            raise HTTPException(400, str(e))
         except requests.exceptions.RequestException as e:
             raise HTTPException(400, f"Could not reach the website ({type(e).__name__}). "
                                      "Check the link and try again.")
     else:
-        raise HTTPException(400, "Please enter a URL or paste some text.")
+        raise HTTPException(400, "Enter a link or paste some reviews.")
 
-    # ---------- 2. Sentences ----------
-    sentences = nlp.split_sentences(source["raw_text"])[:MAX_SENTENCES]
-    if len(sentences) < 3:
-        raise HTTPException(422, "Not enough readable text was found on this page "
-                                 "(it may load its content with JavaScript). Try another link "
-                                 "or paste the text.")
+    reviews = source["reviews"]
+    if len(reviews) < 3:
+        host = urlparse(source["url"] or "").netloc
+        skipped = source["skipped_non_english"]
+        if host.endswith("amazon.com"):
+            raise HTTPException(422, "Amazon.com only shows reviews to signed-in users, so there is "
+                                     "nothing to scrape. Use the same product on Amazon.in.")
+        if not reviews and not skipped:
+            if "amazon." in host:
+                raise HTTPException(422, "This Amazon product has no customer reviews to read yet. "
+                                         "New listings often have none. Try a product that has been "
+                                         "on sale for a while.")
+            raise HTTPException(422, "No customer reviews found on this page. textlens reads product "
+                                     "reviews: paste an Amazon.in product link.")
+        note = f" ({skipped} more were not in English)" if skipped else ""
+        raise HTTPException(422, f"Found only {len(reviews)} English reviews here{note}. "
+                                 "That's too few to analyse. Try a product with more reviews.")
 
-    # ---------- 3. Cleaning ----------
-    cleaned = [nlp.clean_text(s) for s in sentences]
+    texts = [r["text"] for r in reviews]
 
-    # ---------- 4. Sentiment: LSA classifier + VADER ----------
-    model = get_bundle()["model"]
-    lsa = nlp.predict_sentiment(model, cleaned, neutral_band=req.neutral_band)
-    vader = nlp.vader_sentiment(sentences)
+    # ---------- 2. Cleaning ----------
+    cleaned = [nlp.clean_text(t) for t in texts]
 
-    # ---------- 5. Topic modelling ----------
+    # ---------- 3. Sentiment: TF-IDF -> LSA -> Logistic Regression ----------
+    pred = nlp.predict_sentiment(get_bundle()["model"], texts)
+
+    # ---------- 4. Topic modelling ----------
     topics = nlp.topic_model(cleaned, method=req.topic_method,
                              n_topics=req.n_topics, n_top_words=req.n_top_words)
 
     # ---------- Build the response ----------
     rows = []
-    for i, s in enumerate(sentences):
+    for i, r in enumerate(reviews):
         rows.append({
-            "text": s,
+            "text": r["text"],
             "clean": cleaned[i],
-            "lsa_label": lsa.lsa_label[i],
-            "lsa_pos_prob": float(lsa.lsa_pos_prob[i]),
-            "vader_label": vader.vader_label[i],
-            "vader_compound": float(vader.vader_compound[i]),
+            "label": pred.label[i],
+            "confidence": float(pred.confidence[i]),
+            "probs": {l: float(pred[l][i]) for l in LABELS},
+            "stars": r["stars"],
+            "star_label": nlp.stars_to_label(r["stars"]),
             "topic": topics["dominant_topic"][i],
         })
 
-    labels = ["Positive", "Neutral", "Negative"]
-    lsa_counts = {l: int((lsa.lsa_label == l).sum()) for l in labels}
-    vader_counts = {l: int((vader.vader_label == l).sum()) for l in labels}
-    prob_mean = float(lsa.lsa_pos_prob.mean())
+    n = len(rows)
+    counts = {l: int((pred.label == l).sum()) for l in LABELS}
+    pct = {l: round(100 * counts[l] / n, 1) for l in LABELS}
 
-    # Sentiment breakdown per topic
+    # If the page shows star ratings, check the model against them
+    rated = [r for r in rows if r["star_label"]]
+    rating_check = None
+    if len(rated) >= 3:
+        agree = sum(r["label"] == r["star_label"] for r in rated)
+        opposite = sum({r["label"], r["star_label"]} == {"Positive", "Negative"} for r in rated)
+        rating_check = {
+            "n_rated": len(rated),
+            "agreement_pct": round(100 * agree / len(rated), 1),
+            "opposite_pct": round(100 * opposite / len(rated), 1),
+            "avg_stars": round(float(np.mean([r["stars"] for r in rated])), 2),
+            "star_counts": {l: sum(r["star_label"] == l for r in rated) for l in LABELS},
+        }
+
+    def top(label, k=3):
+        return [r["text"] for r in sorted(rows, key=lambda r: -r["probs"][label])[:k]]
+
     topic_sentiment = []
     for t in topics["topics"]:
         members = [r for r in rows if r["topic"] == t["topic"]]
-        topic_sentiment.append({
-            "topic": t["topic"],
-            "size": len(members),
-            **{l: sum(r["lsa_label"] == l for r in members) for l in labels},
-            "avg_pos_prob": round(float(np.mean([r["lsa_pos_prob"] for r in members])), 3)
-                            if members else None,
-        })
+        topic_sentiment.append({"topic": t["topic"], "size": len(members),
+                                **{l: sum(r["label"] == l for r in members) for l in LABELS}})
 
-    by_prob = sorted(rows, key=lambda r: r["lsa_pos_prob"])
-    raw_words = sum(len(s.split()) for s in sentences)
+    raw_words = sum(len(t.split()) for t in texts)
     clean_words = sum(len(c.split()) for c in cleaned)
 
     return {
         "source": {
             "url": source["url"],
             "title": source["title"],
-            "html_chars": source["html_chars"],
-            "text_blocks": len(source["blocks"]),
-            "raw_preview": source["raw_text"][:3000],
+            "method": source["method"],
+            "skipped_non_english": source["skipped_non_english"],
+            "n_reviews": n,
+        },
+        "sentiment": {
+            "overall": verdict(pct),
+            "counts": counts,
+            "pct": pct,
+            "avg_confidence": round(float(pred.confidence.mean()), 3),
+            "most_positive": top("Positive"),
+            "most_negative": top("Negative"),
+            "rating_check": rating_check,
         },
         "cleaning": {
-            "n_sentences": len(sentences),
             "raw_words": raw_words,
             "clean_words": clean_words,
             "removed_pct": round(100 * (1 - clean_words / max(raw_words, 1)), 1),
-            "examples": [{"before": sentences[i], "after": cleaned[i]}
-                         for i in range(min(6, len(sentences)))],
+            "examples": [{"before": texts[i], "after": cleaned[i]} for i in range(min(5, n))],
             "top_words": nlp.word_frequencies(cleaned, 20).to_dict(orient="records"),
-        },
-        "sentiment": {
-            "overall": _overall(lsa_counts),
-            "net_score": round((lsa_counts["Positive"] - lsa_counts["Negative"])
-                               / max(len(rows), 1), 3),
-            "avg_pos_prob": round(prob_mean, 3),
-            "lsa_counts": lsa_counts,
-            "vader_counts": vader_counts,
-            "vader_avg_compound": round(float(vader.vader_compound.mean()), 3),
-            "agreement_pct": round(100 * float((lsa.lsa_label == vader.vader_label).mean()), 1),
-            "most_positive": [r["text"] for r in by_prob[::-1][:3]],
-            "most_negative": [r["text"] for r in by_prob[:3]],
         },
         "topics": {
             "method": topics["method"],
@@ -172,7 +191,7 @@ def analyze(req: AnalyzeRequest):
             "topics": topics["topics"],
             "topic_sentiment": topic_sentiment,
         },
-        "sentences": rows,
+        "reviews": rows,
     }
 
 

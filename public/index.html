@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>textlens — what is this page feeling?</title>
-  <meta name="description" content="Paste a link. textlens scrapes the page, cleans the text, classifies the sentiment with an LSA model and finds its topics with LDA or LSA.">
+  <title>textlens — what are buyers saying?</title>
+  <meta name="description" content="Paste an Amazon.in product link. textlens scrapes the reviews, cleans them, classifies each one as positive, neutral or negative with an LSA model and finds the topics with LDA or LSA.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@200..600&display=swap" rel="stylesheet">
@@ -34,25 +34,33 @@
     </div>
 
     <div class="hero-copy">
-      <h1>what is this page feeling?</h1>
-      <p class="lead">Paste a link. We scrape it, clean the text, then read the mood and the topics.</p>
+      <h1>what are buyers saying?</h1>
+      <p class="lead">Paste an Amazon.in product link. We pull out its reviews, clean them, and sort each one into positive, neutral or negative.</p>
 
       <form id="analyze-form" class="analyze" autocomplete="off">
         <div class="segmented" id="source-switch" role="radiogroup" aria-label="Input">
           <span class="seg-indicator" aria-hidden="true"></span>
           <button type="button" role="radio" aria-checked="true" data-value="url">Link</button>
-          <button type="button" role="radio" aria-checked="false" data-value="text">Paste text</button>
+          <button type="button" role="radio" aria-checked="false" data-value="text">Paste reviews</button>
         </div>
 
-        <label class="url-pill" id="url-pill">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-          <span class="sr-only">Web page link</span>
-          <input type="text" id="url" name="url" inputmode="url" placeholder="https://en.wikipedia.org/wiki/Sentiment_analysis">
-        </label>
+        <div id="url-block">
+          <label class="url-pill" id="url-pill">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span class="sr-only">Amazon.in product link</span>
+            <input type="text" id="url" name="url" inputmode="url" placeholder="https://www.amazon.in/dp/B0CHX1W1XY">
+          </label>
+          <p class="samples">No link handy? Try
+            <button type="button" class="sample" data-url="https://www.amazon.in/dp/B0CHX1W1XY">iPhone 15</button>
+            <button type="button" class="sample" data-url="https://www.amazon.in/dp/B0D78X544X">Redmi 13 5G</button>
+            <button type="button" class="sample" data-url="https://www.consumeraffairs.com/online/amazon.html">Amazon as a store, 40 reviews</button>
+          </p>
+          <p class="small hint">Amazon.in shows the top 8 to 10 reviews on a product page. Amazon.com hides them behind a sign-in, so use Amazon.in. Other shop-review sites with star ratings work too.</p>
+        </div>
 
         <label class="text-panel" id="text-panel" hidden>
-          <span class="sr-only">Text to analyze</span>
-          <textarea id="text" rows="7" placeholder="Paste a review, an article or any English text. Works for pages that block scrapers."></textarea>
+          <span class="sr-only">Reviews to analyze, one per line</span>
+          <textarea id="text" rows="7" placeholder="Paste reviews, one per line.&#10;Battery lasts all day and the screen is gorgeous.&#10;It's okay for the price, nothing special.&#10;Stopped working after two weeks. Avoid."></textarea>
         </label>
 
         <div class="options">
@@ -68,12 +76,12 @@
             <span class="option-label" id="topics-label">How many</span>
             <div class="stepper" aria-labelledby="topics-label">
               <button type="button" id="topics-minus" aria-label="Fewer topics"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
-              <output id="topics-count" aria-live="polite">5 topics</output>
+              <output id="topics-count" aria-live="polite">4 topics</output>
               <button type="button" id="topics-plus" aria-label="More topics"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
             </div>
           </div>
           <button type="submit" class="btn btn-primary" id="submit">
-            <span class="btn-text">Read this page</span>
+            <span class="btn-text">Read the reviews</span>
             <span class="btn-disc" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
           </button>
         </div>
@@ -106,26 +114,32 @@
         </div>
 
         <div class="group reveal">
-          <h3>Two readers, same sentences</h3>
+          <h3>Positive, neutral, negative</h3>
           <ul class="rows" id="sentiment-bars"></ul>
+        </div>
+
+        <div class="group reveal" id="rating-group" hidden>
+          <h3>Checked against the real stars</h3>
+          <p class="group-lead" id="rating-caption"></p>
+          <ul class="rows" id="rating-bars"></ul>
         </div>
 
         <div class="group split reveal">
           <div>
-            <h3>Warmest lines</h3>
+            <h3>Happiest reviews</h3>
             <ul class="rows quotes" id="most-positive"></ul>
           </div>
           <div>
-            <h3>Coldest lines</h3>
+            <h3>Unhappiest reviews</h3>
             <ul class="rows quotes" id="most-negative"></ul>
           </div>
         </div>
 
         <div class="group reveal">
           <div class="group-head">
-            <h3>Every sentence, labelled</h3>
+            <h3>Every review, labelled</h3>
             <div class="group-tools">
-              <div class="segmented segmented-small" id="filter-switch" role="radiogroup" aria-label="Filter sentences">
+              <div class="segmented segmented-small" id="filter-switch" role="radiogroup" aria-label="Filter reviews">
                 <span class="seg-indicator" aria-hidden="true"></span>
                 <button type="button" role="radio" aria-checked="true" data-value="All">All</button>
                 <button type="button" role="radio" aria-checked="false" data-value="Positive">Positive</button>
@@ -138,8 +152,8 @@
               </button>
             </div>
           </div>
-          <ul class="rows sentences" id="sentences"></ul>
-          <button type="button" class="btn btn-ghost" id="more" hidden>Show 25 more</button>
+          <ul class="rows reviews" id="reviews"></ul>
+          <button type="button" class="btn btn-ghost" id="more" hidden>Show 20 more</button>
         </div>
       </div>
     </section>
@@ -156,13 +170,13 @@
         </div>
 
         <div class="group reveal">
-          <h3>The cleaning steps</h3>
+          <h3>From web page to clean text</h3>
           <ul class="rows steps">
-            <li><strong>Scrape</strong><span>Download the HTML, drop scripts, menus, footers and citations, keep headings, paragraphs and list items.</span></li>
-            <li><strong>Split</strong><span>Break the text into sentences. Each sentence is one document for the models.</span></li>
+            <li><strong>Scrape</strong><span>Download the page with requests and parse it with BeautifulSoup.</span></li>
+            <li><strong>Find the reviews</strong><span>On Amazon every review card is tagged with data-hook attributes, so we take each card's headline, text and star rating, and leave out the author, date and buttons. Other shop-review sites: schema.org structured data or repeating review cards. Reviews not written in English are skipped, because the model only knows English.</span></li>
             <li><strong>Normalise</strong><span>Lowercase, turn "n't" into "not", remove links, e-mails, numbers and punctuation.</span></li>
-            <li><strong>Stopwords</strong><span>Remove common words like "the" and "is", but keep negations like "not" and "never", because they flip sentiment.</span></li>
-            <li><strong>Lemmatize</strong><span>Reduce words to their dictionary form with WordNet: "reviews" becomes "review".</span></li>
+            <li><strong>Stopwords</strong><span>Remove common words like "the" and "is" for the topics and word counts. The sentiment model keeps them, because "but", "only" and "too" are what make a review neutral. Negations like "not" are always kept.</span></li>
+            <li><strong>Lemmatize</strong><span>Reduce words to their dictionary form with WordNet: "batteries" becomes "battery".</span></li>
           </ul>
         </div>
 
@@ -181,7 +195,7 @@
     <!-- Topics -->
     <section id="topics" class="field">
       <div class="wrap">
-        <h2>what it talks about</h2>
+        <h2>what they talk about</h2>
         <p class="lead" id="topics-caption"></p>
         <ul class="rows topics reveal" id="topic-list"></ul>
       </div>
@@ -202,27 +216,28 @@
       <div class="group reveal">
         <h3>The sentiment classifier</h3>
         <ul class="rows steps">
-          <li><strong>Training data</strong><span>NLTK's sentence_polarity corpus: 5,331 positive and 5,331 negative review sentences, cleaned the same way as the scraped text.</span></li>
-          <li><strong>TF-IDF</strong><span>Each sentence becomes a vector of word weights: frequent in this sentence, rare across all sentences means important.</span></li>
-          <li><strong>LSA</strong><span id="lsa-step">Truncated SVD squeezes the TF-IDF matrix into latent "concept" dimensions, so words that appear in similar contexts land close together.</span></li>
-          <li><strong>Logistic regression</strong><span>Classifies each LSA vector as positive or negative. When the model is unsure (probability between 0.4 and 0.6) we call the sentence neutral.</span></li>
-          <li><strong>VADER</strong><span>A rule-based sentiment lexicon, run on the raw sentences as a second opinion to compare against.</span></li>
+          <li><strong>Training data</strong><span id="data-step">Amazon product reviews with star ratings. 1–2 stars count as negative, 3 stars as neutral, 4–5 stars as positive, with the same number of each.</span></li>
+          <li><strong>TF-IDF</strong><span>Each review becomes a vector of word and word-pair weights: frequent in this review, rare across all reviews means important.</span></li>
+          <li><strong>LSA</strong><span id="lsa-step">Truncated SVD squeezes the TF-IDF matrix into a few hundred latent "concept" dimensions, so words used in similar contexts land close together.</span></li>
+          <li><strong>Logistic regression</strong><span>Gives every review a probability for positive, neutral and negative. The highest wins; that probability is the confidence you see next to each review.</span></li>
         </ul>
       </div>
 
       <div class="group split reveal">
         <div>
           <h3>Confusion matrix</h3>
+          <p class="group-lead" id="matrix-caption"></p>
           <table class="matrix" id="matrix">
-            <thead><tr><th></th><th scope="col">Predicted negative</th><th scope="col">Predicted positive</th></tr></thead>
+            <thead><tr><th></th><th scope="col">Predicted negative</th><th scope="col">Predicted neutral</th><th scope="col">Predicted positive</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
         <div>
           <h3>Topic modelling</h3>
           <ul class="rows steps compact">
-            <li><strong>LDA</strong><span>Latent Dirichlet Allocation on word counts. Every sentence is a mix of topics, every topic a mix of words.</span></li>
+            <li><strong>LDA</strong><span>Latent Dirichlet Allocation on word counts. Every review is a mix of topics, every topic a mix of words.</span></li>
             <li><strong>LSA</strong><span>SVD on the TF-IDF matrix. Each component is a topic; its strongest words describe it.</span></li>
+            <li><strong>Note</strong><span>Words found in more than half of the reviews, usually the product's own name, are left out so the topics show what differs.</span></li>
           </ul>
         </div>
       </div>
@@ -232,9 +247,9 @@
 
 <footer class="footer">
   <div class="footer-top">
-    <p class="footer-line">Got another page in mind?</p>
+    <p class="footer-line">Got another product in mind?</p>
     <a class="btn btn-primary" href="#read">
-      <span class="btn-text">Read another page</span>
+      <span class="btn-text">Read more reviews</span>
       <span class="btn-disc" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
     </a>
     <p class="small footer-meta">NLP and text mining mini project. Built with FastAPI, scikit-learn, NLTK and BeautifulSoup.</p>

@@ -1,6 +1,6 @@
 # Only needed to train the model locally, not to serve it
-nltk_data/corpora/sentence_polarity
-nltk_data/corpora/sentence_polarity.zip
+data
 train_model.py
 __pycache__
 .venv
+.claude

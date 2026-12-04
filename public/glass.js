@@ -13,8 +13,8 @@
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const DEFAULT_WORDS = [
-    "sentiment", "positive", "negative", "topics", "scrape", "clean", "lsa", "lda",
-    "tokens", "lemma", "corpus", "opinion", "meaning", "words", "neutral", "context",
+    "love", "broken", "okay", "worth", "refund", "perfect", "meh", "delivery",
+    "recommend", "never", "again", "quality", "price", "average", "returned", "great",
   ];
   let words = DEFAULT_WORDS;
 

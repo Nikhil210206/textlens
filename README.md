@@ -1,12 +1,13 @@
-# textlens: web sentiment and topic analyzer
+# textlens: Amazon review sentiment and topics
 
-NLP and Text Mining mini project. Paste a link, and the app:
+NLP and Text Mining mini project. Paste an **Amazon.in product link** and the app:
 
-1. **Scrapes** the page (requests + BeautifulSoup)
+1. **Scrapes** the product's reviews (requests + BeautifulSoup), with their star ratings
 2. **Cleans** the text (lowercase, remove noise, stopwords, lemmatize)
-3. **Classifies sentiment** for every sentence with an **LSA** model
-   (TF-IDF → Truncated SVD → Logistic Regression), with VADER as a second opinion
-4. **Finds topics** with **LDA** or **LSA**, plus the sentiment of each topic
+3. **Classifies** every review as **positive, neutral or negative** with an **LSA** model
+   (TF-IDF → Truncated SVD → Logistic Regression), trained on 120,000 star-rated Amazon reviews
+4. **Checks itself** against the reviewers' own star ratings
+5. **Finds topics** with **LDA** or **LSA**, plus the sentiment of each topic
 
 The backend is FastAPI, the frontend is plain HTML/CSS/JS, and it deploys to Vercel.
 
@@ -15,11 +16,11 @@ The backend is FastAPI, the frontend is plain HTML/CSS/JS, and it deploys to Ver
 ```
 ch7_sic/
 ├── app.py              FastAPI backend: /api/analyze, /api/model, serves the site
-├── nlp_pipeline.py     All the NLP: scrape, split, clean, LSA classifier, VADER, LDA/LSA topics
-├── train_model.py      Trains the sentiment model once and saves it
+├── nlp_pipeline.py     All the NLP: scrape reviews, clean, LSA classifier, LDA/LSA topics
+├── train_model.py      Downloads the training reviews, trains the model, saves it
 ├── model/
 │   └── sentiment_lsa.joblib   the trained model (+ its test metrics)
-├── nltk_data/          WordNet (for lemmatizing) and the training corpus, bundled
+├── nltk_data/          WordNet, for lemmatizing and the English-language check
 ├── public/             The website
 │   ├── index.html
 │   ├── styles.css
@@ -39,100 +40,96 @@ pip install -r requirements.txt
 uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000
+Open http://127.0.0.1:8000 and click one of the sample products, or paste an Amazon.in link
+such as `https://www.amazon.in/dp/B0CHX1W1XY`.
 
 ## Retrain the model (optional)
 
-The trained model is already in `model/`. To retrain it:
+The trained model is already in `model/`. To retrain it (downloads about 30 MB of reviews into `data/`):
+
+```bash
+pip install pyarrow
+```
 
 ```bash
 python3 train_model.py
 ```
 
-On macOS, if NLTK downloads fail with `CERTIFICATE_VERIFY_FAILED`, run
-`export SSL_CERT_FILE=$(python3 -m certifi)` first.
-
 ## How it works
 
-### 1. Scraping (`scrape_url`)
-- Downloads the page with a browser-like User-Agent.
-- Removes `script`, `style`, `nav`, `header`, `footer`, `aside`, `form`, plus citations and reference lists.
-- Prefers the `<article>` or `<main>` area, then keeps headings, paragraphs and list items with 4+ words.
+### 1. Scraping the reviews (`scrape_reviews`)
+- Amazon tags every review card with `data-hook` attributes, so the scraper takes each card's
+  **headline**, **text** and **star rating** (`review-star-rating`: "5 out of 5 stars"), and skips the
+  author, date, "Helpful" and "Report" buttons.
+- Other shop-review sites (e.g. ConsumerAffairs, Sitejabber) work too: the scraper reads schema.org
+  structured data (JSON-LD or microdata) or finds repeating "review card" blocks.
+- Reviews not written in English (Hindi, Hinglish...) are skipped: a review counts as English when it
+  uses Latin letters and at least 60% of its words are in the WordNet dictionary.
+- Amazon.in shows the **top 8–10 reviews** on a product page. Amazon.com hides reviews behind a sign-in.
 
 ### 2. Cleaning (`clean_text`)
 | Step | Example |
 |---|---|
-| Lowercase | `The Movie` → `the movie` |
+| Lowercase | `Great Phone` → `great phone` |
 | Expand negations | `wasn't` → `was not` |
-| Remove URLs, e-mails, numbers, punctuation | `visit https://x.com!` → `visit` |
-| Remove stopwords, **keep negations** | `this is not good` → `not good` |
-| Lemmatize (WordNet) | `reviews` → `review` |
+| Remove URLs, e-mails, numbers, punctuation, emoji | `5 stars!!! ⭐` → `stars` |
+| Remove stopwords, **keep negations** (topics and word counts only) | `this is not good` → `not good` |
+| Lemmatize (WordNet) | `batteries` → `battery` |
 
-Negations (`not`, `no`, `never`) are kept on purpose: removing them would turn "not good" into "good".
+The sentiment model keeps the stopwords: words like "but", "only" and "too" are exactly what makes a
+review neutral ("good but the battery is weak").
 
-### 3. Sentiment classification with LSA
-- **Training data:** NLTK `sentence_polarity`: 5,331 positive + 5,331 negative review sentences.
-- **TF-IDF:** turns each sentence into a weighted word vector.
-- **LSA (Truncated SVD, 500 components):** reduces the sparse TF-IDF matrix to dense "concept"
-  dimensions, so related words (great, excellent, superb) end up close together.
-- **Logistic Regression:** classifies each LSA vector. If P(positive) is between 0.4 and 0.6,
-  the sentence is labelled **Neutral**.
-- **Result:** about **74% accuracy** on 2,133 held-out sentences (the confusion matrix is shown in the app).
-- **VADER** (rule-based lexicon) runs on the raw sentences as a comparison; the app shows how often the two agree.
+### 3. Sentiment classification with LSA (3 classes)
+- **Training data:** 120,000 Amazon product reviews with star ratings
+  (`SetFit/amazon_reviews_multi_en`). Labels come from the stars:
+  1–2★ = **Negative**, 3★ = **Neutral**, 4–5★ = **Positive**, 40,000 of each.
+- **TF-IDF** (words and word pairs, 15,000 terms) turns each review into a weighted vector.
+- **LSA (Truncated SVD, 400 components)** compresses it into dense "concept" dimensions, so related
+  words (great, excellent, superb) end up close together.
+- **Logistic Regression** gives each review a probability for each class; the highest wins and is
+  shown as the confidence.
+- **Result: 65.1% accuracy** on 3,000 unseen reviews (random guessing gets 33%). Most mistakes are one
+  step away (neutral vs positive, or neutral vs negative); positive and negative are swapped in only
+  about 5% of reviews. On real Amazon.in product pages it usually matches the reviewers' stars on
+  80–100% of reviews, because most real reviews are clearly positive or negative.
 
 ### 4. Topic modelling: LDA or LSA
-- **LDA (Latent Dirichlet Allocation):** works on word counts. Each sentence is a mixture of topics, and each
-  topic is a probability distribution over words. The app reports perplexity (lower is better).
-- **LSA:** runs SVD on the TF-IDF matrix. Each component is a topic, described by its highest-weighted words.
-  The app reports explained variance.
-- Each sentence gets its dominant topic, and the app shows the sentiment split per topic.
+- **LDA (Latent Dirichlet Allocation):** works on word counts. Each review is a mixture of topics,
+  and each topic is a probability distribution over words. The app reports perplexity.
+- **LSA:** SVD on the TF-IDF matrix. Each component is a topic, described by its strongest words.
+- Words found in more than half the reviews (usually the product's own name) are left out, so the
+  topics show what differs (battery vs camera vs delivery).
+- With only 8–10 reviews per page, the app finds at most one topic per 3 reviews.
 
 ## API
 
 `POST /api/analyze`
 
 ```json
-{ "url": "https://example.com/article", "topic_method": "LDA", "n_topics": 5, "n_top_words": 8 }
+{ "url": "https://www.amazon.in/dp/B0CHX1W1XY", "topic_method": "LDA", "n_topics": 4 }
 ```
 
-Send `"text": "..."` instead of `url` to analyze pasted text (useful when a site blocks scrapers).
+Send `"text": "review one\nreview two\n..."` instead of `url` to classify pasted reviews (one per line).
 
-`GET /api/model` returns the classifier's test metrics.
+`GET /api/model` returns the classifier's test metrics and confusion matrix.
 
 ## Deploy to Vercel
 
 Vercel runs FastAPI apps as Python functions with zero configuration: it finds `app.py` and
 installs `requirements.txt`. The `public/` folder is served from Vercel's CDN.
 
-**Option A: from GitHub (recommended)**
 1. Push this folder to a GitHub repository.
 2. On vercel.com: **Add New → Project**, import the repository, keep the defaults, then **Deploy**.
 
-**Option B: from the terminal**
-
-```bash
-npm i -g vercel
-```
-
-```bash
-vercel
-```
-
-```bash
-vercel --prod
-```
-
 Notes:
-- The model and WordNet data ship with the code, because a Vercel function can't download
-  files at runtime. The training corpus and `train_model.py` are excluded in `.vercelignore`.
-- `scikit-learn==1.6.1` and `numpy==1.26.4` are pinned to the versions used to train the
-  model, so the saved model loads correctly.
-- Some websites block requests from cloud servers. If a link fails on the deployed site,
-  use **Paste text**.
+- The model and WordNet data ship with the code, because a Vercel function can't download files at
+  runtime. The training data (`data/`) and `train_model.py` are excluded in `.vercelignore`.
+- `scikit-learn==1.6.1` and `numpy==1.26.4` are pinned to the versions used to train the model.
+- Amazon may show a captcha to cloud servers, or after many quick requests. The app says so; wait a
+  minute, or use **Paste reviews**.
 
 ## Limitations
-- The classifier was trained on movie-review sentences, so it is best at opinionated text;
-  news and technical pages mostly come out neutral.
-- Pages that load their content with JavaScript (single-page apps) have little HTML text to scrape.
-- About 74% accuracy is typical for LSA features on this dataset; that's the trade-off of compressing
-  thousands of words into 500 concepts.
+- The model reads words, not meaning. Phrases that mostly appear in complaints in the training data
+  (for example "battery lasts") can pull a positive review toward negative.
+- 3-star reviews are hard to classify for any model, because they mix praise and complaints.
+- Only English reviews are classified.
