@@ -1,12 +1,12 @@
-<p align="center">
-  <a href="https://textlens-one.vercel.app"><img src="docs/hero.png" alt="textlens home page: a glass lens over a wall of review words, with the heading what are users saying?" width="100%"></a>
-</p>
-
 <h1 align="center">textlens</h1>
 
 <p align="center">
   <b>What are users saying about an app? Paste a Google Play link and find out.</b><br>
   Review scraping, text cleaning, LSA sentiment classification and LDA/LSA topic modelling.
+</p>
+
+<p align="center">
+  <a href="https://textlens-one.vercel.app"><img src="docs/hero.png" alt="textlens home page: a glass lens over a wall of review words, with the heading what are users saying?" width="100%"></a>
 </p>
 
 <p align="center">
