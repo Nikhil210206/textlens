@@ -32,7 +32,7 @@ def get_bundle():
 class AnalyzeRequest(BaseModel):
     url: str | None = None
     text: str | None = None                 # optional: paste reviews, one per line
-    topic_method: str = Field("LDA", pattern="^(LDA|LSA)$")
+    topic_method: str | None = None         # ignored: topics always use LDA (kept so old pages still work)
     n_topics: int = Field(4, ge=2, le=10)
     n_top_words: int = Field(8, ge=3, le=15)
 
@@ -53,6 +53,8 @@ def verdict(pct: dict) -> str:
         return "Mostly positive"
     if neg >= 60:
         return "Mostly negative"
+    if pct["Neutral"] >= 50:                # most reviews sit on the fence
+        return "Mostly neutral"
     if pos - neg >= 15:
         return "Leaning positive"
     if neg - pos >= 15:
@@ -105,16 +107,20 @@ def analyze(req: AnalyzeRequest):
         raise HTTPException(400, "Paste a Google Play or App Store link, or paste some reviews.")
 
     reviews = source["reviews"]
-    if len(reviews) < 3:
-        host = urlparse(source["url"] or "").netloc
+    host = urlparse(source["url"] or "").netloc
+    # App stores: analyse whatever is there, even a handful. Other pages need a few,
+    # because one or two "reviews" there are usually bits of the page picked up by mistake.
+    from_store = host in ("play.google.com", "apps.apple.com")
+    if len(reviews) < (1 if from_store else 3):
         skipped = source["skipped_non_english"]
         if host.endswith("amazon.com"):
             raise HTTPException(422, "Amazon.com only shows reviews to signed-in users, so there is "
                                      "nothing to scrape. Use the same product on Amazon.in.")
-        if host in ("play.google.com", "apps.apple.com"):
+        if from_store:
             store = "Google Play" if host == "play.google.com" else "the App Store"
-            raise HTTPException(422, f"{source['title']} has only {len(reviews)} English reviews on "
-                                     f"{store}, too few to analyse. Try a more popular app.")
+            note = f" ({skipped} were not in English)" if skipped else ""
+            raise HTTPException(422, f"{source['title']} has no English reviews on {store} yet{note}, "
+                                     "so there is nothing to analyse.")
         if not reviews and not skipped:
             if "amazon." in host:
                 raise HTTPException(422, "This Amazon product has no customer reviews to read yet. "
@@ -123,7 +129,7 @@ def analyze(req: AnalyzeRequest):
             raise HTTPException(422, "No customer reviews found on this page. textlens reads app "
                                      "reviews: paste a Google Play or App Store link.")
         note = f" ({skipped} more were not in English)" if skipped else ""
-        raise HTTPException(422, f"Found only {len(reviews)} English reviews here{note}. "
+        raise HTTPException(422, f"Found only {len(reviews)} English review{'' if len(reviews) == 1 else 's'} here{note}. "
                                  "That's too few to analyse. Try a page with more reviews.")
 
     texts = [r["text"] for r in reviews]
@@ -135,8 +141,7 @@ def analyze(req: AnalyzeRequest):
     pred = nlp.predict_sentiment(get_bundle()["model"], texts)
 
     # ---------- 4. Topic modelling ----------
-    topics = nlp.topic_model(cleaned, method=req.topic_method,
-                             n_topics=req.n_topics, n_top_words=req.n_top_words)
+    topics = nlp.topic_model(cleaned, n_topics=req.n_topics, n_top_words=req.n_top_words)
 
     # ---------- Build the response ----------
     rows = []
@@ -211,10 +216,7 @@ def analyze(req: AnalyzeRequest):
             "method": topics["method"],
             "n_topics": topics["n_topics"],
             "dtm_shape": list(topics["dtm_shape"]),
-            "explained_variance": round(float(topics["explained_variance"]), 4)
-                                  if "explained_variance" in topics else None,
-            "perplexity": round(float(topics["perplexity"]), 1)
-                          if "perplexity" in topics else None,
+            "perplexity": round(float(topics["perplexity"]), 1) if topics["perplexity"] is not None else None,
             "topics": topics["topics"],
             "topic_sentiment": topic_sentiment,
         },
@@ -222,7 +224,17 @@ def analyze(req: AnalyzeRequest):
     }
 
 
-# The website itself (index.html, styles.css, app.js, glass.js).
+@app.middleware("http")
+async def revalidate_site_files(request, call_next):
+    """Make browsers re-check the site files on every load, so edits show up at once.
+    (It is a cheap 304 when nothing changed.)"""
+    response = await call_next(request)
+    if not request.url.path.startswith("/api"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+# The website itself (index.html, styles.css, app.js, glass.js, dither.js, motion.js).
 # Mounted last so the /api routes above take priority. On Vercel the public/
 # folder is also served straight from the CDN.
 app.mount("/", StaticFiles(directory=os.path.join(nlp.BASE_DIR, "public"),

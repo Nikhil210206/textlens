@@ -4,6 +4,7 @@
   const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const fmt = (n) => Number(n).toLocaleString("en-US");
+  const reviewsWord = (n) => `${fmt(n)} ${n === 1 ? "review" : "reviews"}`;
   const LABELS = ["Positive", "Neutral", "Negative"];
   const PAGE = 20;
 
@@ -11,7 +12,13 @@
   const esc = (s) =>
     String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  const state = { source: "url", method: "LDA", topics: 4, filter: "All", shown: PAGE, result: null };
+  const countUp = (el, n, opts = {}) =>
+    window.Motion ? Motion.countUp(el, n, opts) : (el.textContent = n.toFixed(opts.decimals || 0) + (opts.suffix || ""));
+  const meter = (name, share, text, cls = "") =>
+    `<div class="meter ${cls}"><div class="meter-head"><span>${esc(name)}</span><strong>${esc(text)}</strong></div>` +
+    `<div class="meter-track"><div class="meter-fill" style="--v:${Math.max(0, Math.min(1, share)).toFixed(4)}"></div></div></div>`;
+
+  const state = { source: "url", topics: 4, filter: "All", shown: PAGE, result: null };
 
   // ---------------- segmented controls with a springing indicator ----------------
   function segmented(el, onChange) {
@@ -52,7 +59,6 @@
     $("#text-panel").hidden = v !== "text";
     $(v === "url" ? "#url" : "#text").focus();
   });
-  segmented($("#method-switch"), (v) => (state.method = v));
   const filterSwitch = segmented($("#filter-switch"), (v) => {
     state.filter = v;
     state.shown = PAGE;
@@ -69,6 +75,8 @@
   // sample links fill the box and run straight away
   $$(".sample").forEach((b) =>
     b.addEventListener("click", () => {
+      if (submit.disabled) return;
+      $$(".sample").forEach((x) => x.classList.toggle("is-picked", x === b));
       $("#url").value = b.dataset.url;
       $("#analyze-form").requestSubmit();
     })
@@ -132,7 +140,11 @@
   fetch("/api/model")
     .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
     .then((m) => {
-      $("#accuracy-number").textContent = (m.accuracy * 100).toFixed(1) + "%";
+      countUp($("#accuracy-number"), m.accuracy * 100, { decimals: 1, suffix: "%" });
+      $("#accuracy-meters").innerHTML =
+        meter("Balanced test set", m.accuracy, (m.accuracy * 100).toFixed(1) + "%") +
+        (m.real_mix ? meter("Real mix of reviews", m.real_mix.accuracy, (m.real_mix.accuracy * 100).toFixed(1) + "%") : "") +
+        meter("Guessing at random", 1 / 3, "33.3%", "muted");
       $("#accuracy-caption").textContent =
         `of ${fmt(m.n_test)} reviews from ${m.test_apps || 10} apps the model never saw, with the same number of each class, ` +
         `land in the right class out of three. Guessing would get 33%.` +
@@ -169,7 +181,7 @@
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (submit.disabled) return;
-    const payload = { topic_method: state.method, n_topics: state.topics, n_top_words: 8 };
+    const payload = { n_topics: state.topics, n_top_words: 8 };
     if (state.source === "url") {
       const url = $("#url").value.trim();
       if (!url) return showError("Paste a link first.");
@@ -191,10 +203,13 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `The server answered ${res.status}.`);
       state.result = data;
+      completeProgress();
       render(data);
-      status.textContent = `Read ${fmt(data.source.n_reviews)} reviews. Scroll down.`;
+      status.textContent = `Read ${reviewsWord(data.source.n_reviews)}. Scroll down.`;
       status.classList.remove("is-error");
-      document.getElementById("feeling").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
+      await new Promise((r) => setTimeout(r, reduceMotion ? 0 : 500));   // let the fill finish first
+      const feeling = document.getElementById("feeling");
+      window.Motion ? Motion.scrollTo(feeling) : feeling.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
     } catch (err) {
       showError(err.message === "Failed to fetch" ? "Couldn't reach the server. Is it running?" : err.message);
     } finally {
@@ -202,15 +217,38 @@
     }
   });
 
+  // loading: the button itself walks through the pipeline. Its label slides to the
+  // current step and a fill grows across it, so nothing else on the page moves.
+  const STEPS = $$(".btn-steps span", submit);
+  let progressTimer;
+  function paintStep(i) {
+    submit.style.setProperty("--step", i);
+    submit.style.setProperty("--fill", (i / STEPS.length).toFixed(3));
+    $(".btn-count", submit).textContent = i ? `${i}/${STEPS.length - 1}` : "";
+    submit.setAttribute("aria-label", STEPS[i].textContent);
+  }
+  function showProgress(on) {
+    clearInterval(progressTimer);
+    submit.classList.toggle("is-busy", on);
+    if (!on) return paintStep(0), submit.style.setProperty("--fill", 0);
+    let i = 1;
+    paintStep(i);
+    progressTimer = setInterval(() => i < STEPS.length - 1 && paintStep(++i), 1500);
+  }
+  function completeProgress() {
+    clearInterval(progressTimer);
+    paintStep(STEPS.length - 1);
+    submit.style.setProperty("--fill", 1);
+  }
+
   function setLoading(on) {
     submit.disabled = on;
-    $(".btn-text", submit).textContent = on ? "Reading…" : "Read the reviews";
-    $(".btn-disc", submit).innerHTML = on
-      ? '<svg class="icon spin" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>'
-      : '<svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+    showProgress(on);
+    window.Motion && Motion.busy(on);
+    if (!on) $$(".sample").forEach((x) => x.classList.remove("is-picked"));
     if (on) {
       status.classList.remove("is-error");
-      status.textContent = "Scraping, cleaning, classifying and finding topics. A few seconds.";
+      status.textContent = "Reading the reviews. This takes a few seconds.";
     }
   }
 
@@ -219,7 +257,7 @@
     status.classList.add("is-error");
   }
 
-  $("#new-analysis").addEventListener("click", () => setTimeout(() => $("#url").focus(), 400));
+  $("#new-analysis").addEventListener("click", () => setTimeout(() => $("#url").focus({ preventScroll: true }), 900));
 
   // ---------------- small builders ----------------
   const legend = (c) => LABELS.map((l) => `${l} ${c[l] || 0}`).join(" · ");
@@ -244,29 +282,108 @@
   const quoteRow = (text, label) =>
     `<li><div class="text-clamp">${esc(text)}</div><span class="meta"><span class="label ${label}">${label}</span></span></li>`;
 
+  // ---------------- stacked bars, redrawn as dither ----------------
+  function ditherBars(scope) {
+    if (!window.PixelArt) return;
+    $$(".stack", scope).forEach((st) => {
+      const segs = $$(":scope > span", st).map((sp) => ({
+        share: +sp.style.flexGrow || 0,
+        palette: LABELS.find((l) => sp.classList.contains(l)),
+      }));
+      if (st.clientWidth) return PixelArt.bar(st, segs);
+      // not laid out yet (a hidden group, or measured too early): draw once it has a size
+      const ro = new ResizeObserver(() => {
+        if (!st.clientWidth) return;
+        ro.disconnect();
+        PixelArt.bar(st, segs);
+      });
+      ro.observe(st);
+    });
+  }
+
+  // ---------------- long lists: show a few, then unfold more ----------------
+  // New rows arrive through a pixel dissolve (.unfold in styles.css).
+  function fold(list, first, step) {
+    const items = [...list.children];
+    let box = list._fold;
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "fold";
+      box.innerHTML = `<button type="button" class="fold-btn mono"><span class="fold-label"></span><span class="fold-count"></span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>`;
+      list.after(box);
+      list._fold = box;
+      box.firstElementChild.addEventListener("click", () => list._foldNext());
+    }
+    const btn = box.firstElementChild;
+    let shown = Math.min(first, items.length);
+    const paint = () => {
+      items.forEach((li, i) => li.classList.toggle("is-folded", i >= shown));
+      const left = items.length - shown;
+      box.hidden = items.length <= first;
+      btn.classList.toggle("is-open", left <= 0);
+      $(".fold-label", btn).textContent = left > 0 ? `show ${Math.min(step, left)} more` : "show less";
+      $(".fold-count", btn).textContent = left > 0 ? `+${left}` : "";
+    };
+    list._foldNext = () => {
+      if (shown >= items.length) {
+        shown = Math.min(first, items.length);
+        paint();
+        if (list.getBoundingClientRect().top < 0 && window.Motion) Motion.scrollTo(list.closest(".group") || list);
+      } else {
+        const from = shown;
+        shown = Math.min(items.length, shown + step);
+        paint();
+        items.slice(from, shown).forEach((li, k) => {
+          li.style.setProperty("--k", k);
+          li.classList.remove("unfold");
+          void li.offsetWidth;                            // restart the animation
+          li.classList.add("unfold");
+        });
+      }
+      window.Motion && Motion.refresh();
+    };
+    paint();
+  }
+
   // ---------------- rendering ----------------
   function render(d) {
     $("#results").hidden = false;
     setNeedsResult(true);
-    window.Glass && window.Glass.setWords(d.cleaning.top_words.map((w) => w.word));
+    const topWords = d.cleaning.top_words.map((w) => w.word);
+    window.Glass && window.Glass.setWords(topWords);
+    window.Motion && window.Motion.setWords(topWords);
 
     // source line
     const src = d.source;
     const where = src.url
       ? `${esc(src.title)} · <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.url)}</a>`
       : esc(src.title);
-    let how = `${fmt(src.n_reviews)} reviews read from the ${esc(src.method)}.`;
+    let how = `${reviewsWord(src.n_reviews)} read from the ${esc(src.method)}.`;
     if (src.app && src.app.score)
       how += ` ${esc(src.app.store || "Play Store")} rating ${src.app.score.toFixed(1)} from ${fmt(src.app.ratings)} ratings.`;
     if (src.skipped_non_english) how += ` Skipped ${src.skipped_non_english} non-English.`;
+    if (src.n_reviews < 30 && src.url) how += ` Only ${src.n_reviews === 1 ? "one was" : fmt(src.n_reviews) + " were"} available, so treat the numbers as rough.`;
     $("#source-line").innerHTML = `${where}<br>${how}`;
 
     // verdict
     const s = d.sentiment;
     const lead = LABELS.reduce((a, k) => (s.counts[k] > s.counts[a] ? k : a), "Positive");
-    $("#verdict-number").textContent = Math.round(s.pct[lead]) + "%";
+    countUp($("#verdict-number"), Math.round(s.pct[lead]), { suffix: "%" });
     $("#verdict-caption").textContent = `of ${fmt(src.n_reviews)} reviews are ${lead.toLowerCase()}.`;
     $("#verdict-word").textContent = s.overall.toLowerCase();
+    // colours and the picture follow whichever label is biggest, so a mostly positive app looks positive
+    window.Motion && Motion.setMood(lead);
+    window.PixelArt && PixelArt.setArt($("#feeling-art"),
+      { Positive: "smile", Neutral: "meh", Negative: "frown" }[lead],
+      { Positive: "green", Neutral: "ink", Negative: "Negative" }[lead]);
+
+    // at a glance: the three counts, the model's confidence and the stars
+    const rcG = s.rating_check;
+    $("#glance").innerHTML =
+      LABELS.map((l) => `<div><dt><i class="dot ${l}"></i>${l}</dt><dd>${fmt(s.counts[l])} <span>${Math.round(s.pct[l])}%</span></dd></div>`).join("") +
+      `<div><dt>Model is sure</dt><dd>${Math.round(s.avg_confidence * 100)}% <span>on average</span></dd></div>` +
+      (rcG ? `<div><dt>Reviewers gave</dt><dd>${rcG.avg_stars} <span>stars on average</span></dd></div>` : "");
 
     $("#sentiment-bars").innerHTML = stackRow(
       "LSA classifier",
@@ -290,6 +407,8 @@
 
     $("#most-positive").innerHTML = s.most_positive.map((t) => quoteRow(t, "Positive")).join("");
     $("#most-negative").innerHTML = s.most_negative.map((t) => quoteRow(t, "Negative")).join("");
+    fold($("#most-positive"), 3, 3);
+    fold($("#most-negative"), 3, 3);
 
     // every review
     state.filter = "All";
@@ -299,24 +418,31 @@
 
     // cleaning
     const cl = d.cleaning;
-    $("#removed-number").textContent = cl.removed_pct + "%";
+    countUp($("#removed-number"), cl.removed_pct, { decimals: Number.isInteger(cl.removed_pct) ? 0 : 1, suffix: "%" });
+    $("#clean-meters").innerHTML =
+      meter("Words in", 1, fmt(cl.raw_words)) +
+      meter("Words out", cl.clean_words / Math.max(cl.raw_words, 1), fmt(cl.clean_words)) +
+      `<p class="small">About ${fmt(Math.round(cl.raw_words / src.n_reviews))} words per review before cleaning, ` +
+      `${fmt(Math.round(cl.clean_words / src.n_reviews))} after.</p>`;
     $("#removed-caption").textContent =
       `of the words were removed. ${fmt(cl.raw_words)} words went in, ${fmt(cl.clean_words)} came out.`;
     $("#examples").innerHTML = cl.examples
       .map((ex) => `<li><div class="before text-clamp">${esc(ex.before)}</div><div class="after text-clamp">${esc(ex.after) || "(nothing left)"}</div></li>`)
       .join("");
+    fold($("#examples"), 3, 3);
     const maxCount = Math.max(...cl.top_words.map((w) => w.count), 1);
     $("#top-words").innerHTML = cl.top_words
       .map((w) => `<li><span>${esc(w.word)}</span><div class="bar-track"><div class="bar-fill" style="width:${(100 * w.count) / maxCount}%"></div></div><span class="count">${fmt(w.count)}</span></li>`)
       .join("");
+    fold($("#top-words"), 6, 6);
 
     // topics
     const tp = d.topics;
-    const extra = tp.method === "LDA"
-      ? `Perplexity ${fmt(tp.perplexity)}; lower is better.`
-      : `The ${tp.n_topics} components explain ${(tp.explained_variance * 100).toFixed(1)}% of the variance.`;
-    $("#topics-caption").textContent =
-      `${tp.n_topics} topics found with ${tp.method} on a ${fmt(tp.dtm_shape[0])} × ${fmt(tp.dtm_shape[1])} review-by-word matrix. ${extra}`;
+    const extra = tp.perplexity != null ? ` Perplexity ${fmt(tp.perplexity)}; lower is better.` : "";
+    const few = tp.n_topics < state.topics && tp.n_topics > 0 ? ` (fewer than asked: there are only ${reviewsWord(src.n_reviews)})` : "";
+    $("#topics-caption").textContent = tp.n_topics
+      ? `${tp.n_topics} ${tp.n_topics === 1 ? "topic" : "topics"} found with LDA${few} on a ${fmt(tp.dtm_shape[0])} × ${fmt(tp.dtm_shape[1])} review-by-word matrix.${extra}`
+      : "Too few words were left after cleaning to find topics.";
     const byTopic = Object.fromEntries(tp.topic_sentiment.map((t) => [t.topic, t]));
     $("#topic-list").innerHTML = tp.topics
       .map((t) => {
@@ -335,9 +461,14 @@
         </li>`;
       })
       .join("");
+    fold($("#topic-list"), 4, 4);
 
     $$("#results .reveal").forEach((el) => el.classList.remove("in"));
     observeReveals($("#results"));
+    requestAnimationFrame(() => {
+      ditherBars($("#results"));
+      window.Motion && Motion.refresh();
+    });
   }
 
   function countLabels(rows) {
@@ -352,14 +483,13 @@
     const rows = d.reviews.filter((r) => state.filter === "All" || r.label === state.filter);
     $("#reviews").innerHTML =
       rows
-        .slice(0, state.shown)
         .map((r) => {
           const probs = LABELS.map((l) => `<span class="${l}" style="width:${(r.probs[l] * 100).toFixed(1)}%"></span>`).join("");
           const meta = [esc(r.topic.toLowerCase()), r.stars != null ? `the reviewer gave ${starsText(r.stars)}` : ""]
             .filter(Boolean)
             .join(" · ");
           return `<li>
-            <div><div class="text" title="Click to expand">${esc(r.text)}</div><span class="small meta">${meta}</span></div>
+            <div><div class="text" title="Click to expand" data-cursor="expand">${esc(r.text)}</div><span class="small meta">${meta}</span></div>
             <div class="verdict-cell">
               <span class="label ${r.label}">${r.label} · ${Math.round(r.confidence * 100)}% sure</span>
               <div class="prob" role="img" aria-label="${LABELS.map((l) => `${l} ${Math.round(r.probs[l] * 100)}%`).join(", ")}">${probs}</div>
@@ -368,15 +498,9 @@
           </li>`;
         })
         .join("") || `<li class="small">No ${state.filter.toLowerCase()} reviews here.</li>`;
-    const more = $("#more");
-    const left = rows.length - state.shown;
-    more.hidden = left <= 0;
-    more.textContent = `Show ${Math.min(PAGE, left)} more`;
+    fold($("#reviews"), 4, 6);
+    window.Motion && requestAnimationFrame(() => Motion.refresh());
   }
-  $("#more").addEventListener("click", () => {
-    state.shown += PAGE;
-    renderReviews();
-  });
   $("#reviews").addEventListener("click", (e) => {
     const t = e.target.closest(".text");
     if (t) t.classList.toggle("open");

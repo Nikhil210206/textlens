@@ -10,13 +10,14 @@ Steps
 3. train_sentiment()   -> TF-IDF  ->  LSA (TruncatedSVD)  ->  Logistic Regression
                           3 classes: Positive / Neutral / Negative, trained on star-rated reviews
 4. predict_sentiment() -> label + confidence for every review
-5. topic_model()       -> LDA or LSA topic modelling on the reviews
+5. topic_model()       -> LDA topic modelling on the reviews
 """
 
 import json
 import os
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 import certifi
@@ -112,20 +113,19 @@ def appstore_id(url: str) -> tuple[str, str] | None:
     return None
 
 
-def appstore_reviews(url: str) -> dict:
-    """An iPhone app's most helpful App Store reviews, each with its 1-5 star rating.
-    Uses Apple's public iTunes lookup and customer-reviews RSS (JSON) feeds: no key needed,
-    and they answer cloud servers."""
-    app_id, country = appstore_id(url)
-    info = requests.get("https://itunes.apple.com/lookup",
-                        params={"id": app_id, "country": country}, timeout=15)
-    info.raise_for_status()
-    results = info.json().get("results", [])
-    if not results:
-        raise NotAnApp(f"The App Store has no app with id {app_id} in this country's store. "
-                       "Check the link: it should look like apps.apple.com/in/app/name/id123456789.")
-    info = results[0]
+def _appstore_review(title: str, body: str, stars) -> dict | None:
+    if _words(body) < 3:
+        return None
+    try:
+        stars = int(stars)
+    except (TypeError, ValueError):
+        stars = None
+    # The headline is part of the opinion ("Worst update ever"), so keep it
+    return {"text": f"{title}. {body}" if title else body, "stars": stars}
 
+
+def _appstore_feed(app_id: str, country: str) -> list[dict]:
+    """Apple's customer-reviews RSS feed (JSON), 50 reviews a page."""
     found = []
     for page in range(1, APPSTORE_PAGES + 1):
         r = requests.get(f"https://itunes.apple.com/{country}/rss/customerreviews/page={page}"
@@ -137,22 +137,98 @@ def appstore_reviews(url: str) -> dict:
         if not entries:
             break
         for e in entries:
-            body = e.get("content", {}).get("label", "").strip()
-            title = e.get("title", {}).get("label", "").strip()
-            try:
-                stars = int(e["im:rating"]["label"])
-            except (KeyError, ValueError):
-                stars = None
-            if _words(body) >= 3:
-                # The headline is part of the opinion ("Worst update ever"), so keep it
-                found.append({"text": f"{title}. {body}" if title else body, "stars": stars})
+            rev = _appstore_review(e.get("title", {}).get("label", "").strip(),
+                                   e.get("content", {}).get("label", "").strip(),
+                                   e.get("im:rating", {}).get("label"))
+            if rev:
+                found.append(rev)
+    return found
+
+
+# English-speaking stores; each one's page shows its own ten reviews
+APPSTORE_STORES = ["us", "gb", "in", "ca", "au", "nz", "ie", "sg", "ph", "za", "my", "ng"]
+
+
+def _appstore_page(app_id: str, country: str) -> list[dict]:
+    """The reviews printed on an app's 'Ratings & Reviews' page in one country's store."""
+    try:
+        r = requests.get(f"https://apps.apple.com/{country}/app/id{app_id}",
+                         params={"see-all": "reviews"}, headers=HEADERS, timeout=12)
+    except requests.exceptions.RequestException:
+        return []
+    if r.status_code != 200:
+        return []
+    m = re.search(r'<script[^>]*id="serialized-server-data"[^>]*>(.*?)</script>', r.text, re.S)
+    if not m:
+        return []
+    try:
+        data = json.loads(m.group(1))
+    except ValueError:
+        return []
+    found = {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("contents"), str) and "rating" in node:
+                rev = _appstore_review((node.get("title") or "").strip(),
+                                       node["contents"].strip(), node.get("rating"))
+                if rev:
+                    found[node.get("id") or rev["text"][:80]] = rev
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(data)
+    return list(found.values())
+
+
+def _appstore_pages(app_id: str, country: str) -> list[dict]:
+    stores = [country] + [c for c in APPSTORE_STORES if c != country]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        pages = list(pool.map(lambda c: _appstore_page(app_id, c), stores))
+    return [r for page in pages for r in page], sum(1 for page in pages if page)
+
+
+def appstore_reviews(url: str) -> dict:
+    """An iPhone app's most helpful App Store reviews, each with its 1-5 star rating.
+    Uses Apple's public iTunes lookup and customer-reviews RSS (JSON) feed: no key needed.
+    When the feed is empty, falls back to the reviews printed on the app's own page in
+    several English-language stores. Whatever is found is analysed, even a few."""
+    app_id, country = appstore_id(url)
+    info = requests.get("https://itunes.apple.com/lookup",
+                        params={"id": app_id, "country": country}, timeout=15)
+    info.raise_for_status()
+    results = info.json().get("results", [])
+    if not results:
+        raise NotAnApp(f"The App Store has no app with id {app_id} in this country's store. "
+                       "Check the link: it should look like apps.apple.com/in/app/name/id123456789.")
+    info = results[0]
+
+    found = []
+    try:
+        found = _appstore_feed(app_id, country)
+    except (requests.exceptions.RequestException, ValueError):
+        pass
+    method = "most helpful App Store reviews"
+    if len(found) < 100:
+        # Apple's feed now returns nothing (or very little) for many apps. The app's own
+        # page still shows a handful, and each country's store shows different ones, so
+        # add the page in several English-speaking stores.
+        extra, n_stores = _appstore_pages(app_id, country)
+        if extra:
+            where = f"{n_stores} English-speaking {'country' if n_stores == 1 else 'countries'}"
+            method = (f"App Store's feed and review pages of {where}" if found
+                      else f"App Store review pages of {where}")
+            found += extra
 
     found = _dedupe(found)
     english = [r for r in found if _looks_english(r["text"])]
     return {
         "url": f"https://apps.apple.com/{country}/app/id{app_id}",
         "title": info.get("trackName", f"App {app_id}"),
-        "method": "most helpful App Store reviews",
+        "method": method,
         "skipped_non_english": len(found) - len(english),
         "reviews": english,
         "app": {"store": "App Store", "developer": info.get("artistName"),
@@ -608,43 +684,43 @@ def predict_sentiment(model, texts: list[str]) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# 4. Topic modelling: LDA or LSA
+# 4. Topic modelling: LDA
 # ---------------------------------------------------------------------------
-def topic_model(cleaned_docs: list[str], method: str = "LDA",
-                n_topics: int = 5, n_top_words: int = 8,
+def topic_model(cleaned_docs: list[str], n_topics: int = 5, n_top_words: int = 8,
                 random_state: int = 42) -> dict:
     """
-    LDA : Bag-of-words counts  -> LatentDirichletAllocation (probabilistic topics)
-    LSA : TF-IDF               -> TruncatedSVD (SVD of the term-document matrix)
+    LDA: bag-of-words counts -> LatentDirichletAllocation (probabilistic topics).
     Returns the top words of every topic and the dominant topic of every document.
+    Works on any number of reviews: with only a few, it finds fewer topics (down to one).
     """
     # Negation words carry no topic meaning
     docs = [" ".join(w for w in d.split() if w not in NEGATIONS) for d in cleaned_docs]
     keep = [i for i, d in enumerate(docs) if d.strip()]
     docs = [docs[i] for i in keep]
 
+    nothing = {"method": "LDA", "n_topics": 0, "topics": [], "perplexity": None,
+               "dominant_topic": ["—"] * len(cleaned_docs), "dtm_shape": (len(cleaned_docs), 0)}
+    if not docs:                                 # nothing left after cleaning
+        return nothing
+
     min_df = 2 if len(docs) >= 40 else 1
     # Words in more than half the reviews (usually the product's own name) say nothing
     # about what separates one topic from another
     max_df = 0.5 if len(docs) >= 10 else 1.0
-    if method == "LDA":
-        vectorizer = CountVectorizer(min_df=min_df, max_df=max_df)
-    else:
-        vectorizer = TfidfVectorizer(min_df=min_df, max_df=max_df, sublinear_tf=True)
+    vectorizer = CountVectorizer(min_df=min_df, max_df=max_df)
 
-    dtm = vectorizer.fit_transform(docs)
+    try:
+        dtm = vectorizer.fit_transform(docs)
+    except ValueError:                           # no usable words at all
+        return nothing
     vocab = np.array(vectorizer.get_feature_names_out())
-    # Few reviews can't support many topics
-    n_topics = max(2, min(n_topics, len(docs) // 3, dtm.shape[1] - 1))
+    # Few reviews can't support many topics: about one topic per three reviews
+    n_topics = max(1, min(n_topics, len(docs) // 3, dtm.shape[1] - 1))
 
-    if method == "LDA":
-        model = LatentDirichletAllocation(
-            n_components=n_topics, learning_method="batch",
-            max_iter=30, random_state=random_state,
-        )
-    else:
-        model = TruncatedSVD(n_components=n_topics, random_state=random_state)
-
+    model = LatentDirichletAllocation(
+        n_components=n_topics, learning_method="batch",
+        max_iter=30, random_state=random_state,
+    )
     doc_topic = model.fit_transform(dtm)
 
     topics = []
@@ -657,20 +733,13 @@ def topic_model(cleaned_docs: list[str], method: str = "LDA",
         })
 
     dominant = np.full(len(cleaned_docs), -1)
-    scores = np.abs(doc_topic) if method == "LSA" else doc_topic
-    dominant[keep] = scores.argmax(axis=1)
-
-    extra = {}
-    if method == "LSA":
-        extra["explained_variance"] = model.explained_variance_ratio_.sum()
-    else:
-        extra["perplexity"] = model.perplexity(dtm)
+    dominant[keep] = doc_topic.argmax(axis=1)
 
     return {
-        "method": method,
+        "method": "LDA",
         "n_topics": n_topics,
         "topics": topics,
         "dominant_topic": [f"Topic {t + 1}" if t >= 0 else "—" for t in dominant],
         "dtm_shape": dtm.shape,
-        **extra,
+        "perplexity": model.perplexity(dtm),
     }

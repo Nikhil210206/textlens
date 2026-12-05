@@ -4,7 +4,8 @@
  * plus a fresnel rim and two speculars. It drifts when idle and follows the cursor
  * with a 6%-per-frame lag. Falls back to the DOM wordmark if WebGL is missing.
  *
- *   window.Glass.setWords(["sentiment", "topic", ...])  repaints the wall.
+ *   window.Glass.setWords(["sentiment", "topic", ...])  repaints the wall; the new words
+ *   dissolve in through an ordered-dither pattern instead of snapping.
  */
 (function () {
   const canvas = document.getElementById("glass");
@@ -35,12 +36,23 @@
   const FRAG = `
     precision highp float;
     uniform sampler2D uTex;
+    uniform sampler2D uOld;
+    uniform float uMix;
     uniform vec2 uRes;
     uniform vec2 uPos;
     uniform vec2 uTilt;
     uniform float uTime;
     uniform float uSize;
     uniform vec3 uWarm;
+
+    // 4x4 Bayer threshold, in chunky 3px cells, with a slight top-down sweep
+    float bayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }
+    float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
+    vec3 wall(vec2 uv) {
+      if (uMix >= 1.0) return texture2D(uTex, uv).rgb;
+      float th = bayer4(gl_FragCoord.xy / 3.0) * 0.75 + (1.0 - gl_FragCoord.y / uRes.y) * 0.25;
+      return th < uMix ? texture2D(uTex, uv).rgb : texture2D(uOld, uv).rgb;
+    }
 
     mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 
@@ -95,7 +107,7 @@
         if (t > 6.0) break;
       }
 
-      vec3 bg = texture2D(uTex, uv).rgb;
+      vec3 bg = wall(uv);
 
       if (!hit) {
         // faint light on the silhouette, so the edge reads as glass
@@ -113,9 +125,9 @@
       vec3 rg = refract(rd, n, eta);
       vec3 rb = refract(rd, n, eta + 0.025);
       vec3 col = vec3(
-        texture2D(uTex, wallUV(h, rr)).r,
-        texture2D(uTex, wallUV(h, rg)).g,
-        texture2D(uTex, wallUV(h, rb)).b);
+        wall(wallUV(h, rr)).r,
+        wall(wallUV(h, rg)).g,
+        wall(wallUV(h, rb)).b);
 
       // a little warmth inside the glass
       float facing = max(dot(-rd, n), 0.0);
@@ -165,18 +177,28 @@
   gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
 
   const U = {};
-  ["uTex", "uRes", "uPos", "uTilt", "uTime", "uSize", "uWarm"].forEach(
+  ["uTex", "uOld", "uMix", "uRes", "uPos", "uTilt", "uTime", "uSize", "uWarm"].forEach(
     (n) => (U[n] = gl.getUniformLocation(prog, n))
   );
 
-  const tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  function makeTex(unit) {
+    const t = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    return t;
+  }
+  const oldTex = makeTex(1);   // the previous wall, while the new one dissolves in
+  const tex = makeTex(0);      // unit 0 stays active from here on
   gl.uniform1i(U.uTex, 0);
+  gl.uniform1i(U.uOld, 1);
+  let mix = 1, mixFrom = 0;
+  gl.uniform1f(U.uMix, 1);
 
   const warm = hexToRgb(css("--glow-warm"));
   gl.uniform3f(U.uWarm, warm[0], warm[1], warm[2]);
@@ -216,6 +238,7 @@
       }
     }
 
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, wall);
   }
@@ -259,6 +282,7 @@
     gl.uniform2f(U.uPos, pos.x, pos.y);
     gl.uniform2f(U.uTilt, tilt.x, tilt.y);
     gl.uniform1f(U.uTime, time);
+    gl.uniform1f(U.uMix, mix);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
@@ -275,6 +299,7 @@
     pos.y += dy * 0.06;
     tilt.x += (dx * 1.6 + Math.sin(t * 0.4) * 0.12 - tilt.x) * 0.08;  // tilt toward it
     tilt.y += (-dy * 1.6 + Math.cos(t * 0.33) * 0.1 - tilt.y) * 0.08;
+    if (mix < 1) mix = Math.min(1, (now - mixFrom) / 1100);
     draw(t);
     requestAnimationFrame(frame);
   }
@@ -315,6 +340,14 @@
   window.Glass = {
     setWords(list) {
       words = list && list.length >= 3 ? list : DEFAULT_WORDS;
+      if (!reduceMotion && visible) {
+        // keep the current wall on unit 1, paint the new one, then dissolve between them
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, oldTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, wall);
+        mix = 0;
+        mixFrom = performance.now();
+      }
       paintWall();
       if (reduceMotion) draw(0);
     },
