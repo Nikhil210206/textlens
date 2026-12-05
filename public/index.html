@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>textlens — what are users saying?</title>
-  <meta name="description" content="Paste a Google Play app link. textlens reads its reviews, cleans them, classifies each one as positive, neutral or negative with an LSA model and finds the topics with LDA or LSA.">
+  <meta name="description" content="Paste a Google Play or App Store link. textlens reads its reviews, cleans them, classifies each one as positive, neutral or negative with an LSA model and finds the topics with LDA or LSA.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@200..600&display=swap" rel="stylesheet">
@@ -35,7 +35,7 @@
 
     <div class="hero-copy">
       <h1>what are users saying?</h1>
-      <p class="lead">Paste a Google Play app link. We read its reviews, clean them, and sort each one into positive, neutral or negative.</p>
+      <p class="lead">Paste a Google Play or App Store link. We read its reviews, clean them, and sort each one into positive, neutral or negative.</p>
 
       <form id="analyze-form" class="analyze" autocomplete="off">
         <div class="segmented" id="source-switch" role="radiogroup" aria-label="Input">
@@ -47,15 +47,16 @@
         <div id="url-block">
           <label class="url-pill" id="url-pill">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-            <span class="sr-only">Google Play app link</span>
+            <span class="sr-only">Google Play or App Store link</span>
             <input type="text" id="url" name="url" inputmode="url" placeholder="https://play.google.com/store/apps/details?id=com.whatsapp">
           </label>
           <p class="samples">No link handy? Try
             <button type="button" class="sample" data-url="https://play.google.com/store/apps/details?id=com.whatsapp">WhatsApp</button>
             <button type="button" class="sample" data-url="https://play.google.com/store/apps/details?id=in.swiggy.android">Swiggy</button>
             <button type="button" class="sample" data-url="https://play.google.com/store/apps/details?id=com.duolingo">Duolingo</button>
+            <button type="button" class="sample" data-url="https://apps.apple.com/in/app/spotify-music-and-podcasts/id324684580">Spotify (App Store)</button>
           </p>
-          <p class="small hint">Copy the link from the app&rsquo;s Play Store page (it ends in ?id=com.something), or type just the package name. textlens reads the app&rsquo;s 200 most relevant English reviews, each with its star rating.</p>
+          <p class="small hint">Copy the link from the app&rsquo;s Play Store page (it ends in ?id=com.something) or App Store page (it ends in /id123456789), or type just the Play package name. textlens reads the app&rsquo;s 200 most relevant English reviews, each with its star rating.</p>
         </div>
 
 
@@ -174,7 +175,7 @@
           <h3>From web page to clean text</h3>
           <ul class="rows steps">
             <li><strong>Scrape</strong><span>Download the page with requests and parse it with BeautifulSoup.</span></li>
-            <li><strong>Find the reviews</strong><span>From the app's Play Store link we take its package name (com.whatsapp) and ask Google Play for its most relevant English reviews, each with the reviewer's 1 to 5 stars. Reviews not written in English are skipped, because the model only knows English.</span></li>
+            <li><strong>Find the reviews</strong><span>From a Play Store link we take the package name (com.whatsapp) and ask Google Play for its most relevant English reviews; from an App Store link we take the app id (id310633997) and read Apple's most helpful reviews. Each comes with the reviewer's 1 to 5 stars. Reviews not written in English are skipped, because the model only knows English.</span></li>
             <li><strong>Normalise</strong><span>Lowercase, turn "n't" into "not", remove links, e-mails, numbers and punctuation.</span></li>
             <li><strong>Stopwords</strong><span>Remove common words like "the" and "is" for the topics and word counts. The sentiment model keeps them, because "but", "only" and "too" are what make a review neutral. Negations like "not" are always kept.</span></li>
             <li><strong>Lemmatize</strong><span>Reduce words to their dictionary form with WordNet: "batteries" becomes "battery".</span></li>

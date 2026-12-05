@@ -4,6 +4,7 @@ NLP pipeline for textlens: review sentiment and topics.
 Steps
 -----
 1. play_reviews()      -> fetch an app's Google Play reviews with their 1-5 star ratings
+   appstore_reviews()  -> or its Apple App Store reviews, also with 1-5 stars
    scrape_reviews()    -> or download any other page and pull out its reviews
 2. clean_text()        -> lowercase, remove noise, stopwords, lemmatize
 3. train_sentiment()   -> TF-IDF  ->  LSA (TruncatedSVD)  ->  Logistic Regression
@@ -94,9 +95,69 @@ def play_reviews(url: str, country: str = "in") -> dict:
         "method": "most relevant Google Play reviews",
         "skipped_non_english": len(found) - len(english),
         "reviews": english,
-        "app": {"developer": info.get("developer"), "score": info.get("score"),
+        "app": {"store": "Play Store", "developer": info.get("developer"), "score": info.get("score"),
                 "ratings": info.get("ratings"), "installs": info.get("installs"),
                 "icon": info.get("icon")},
+    }
+
+
+APPSTORE_PAGES = 4      # 50 reviews per page; Apple's feed stops at page 10
+
+
+def appstore_id(url: str) -> tuple[str, str] | None:
+    """apps.apple.com/in/app/whatsapp-messenger/id310633997 -> ("310633997", "in")"""
+    m = re.search(r"apps\.apple\.com/(?:([a-z]{2})/)?(?:[^?#]*/)?id(\d+)", url.strip(), re.I)
+    if m:
+        return m.group(2), (m.group(1) or "in").lower()
+    return None
+
+
+def appstore_reviews(url: str) -> dict:
+    """An iPhone app's most helpful App Store reviews, each with its 1-5 star rating.
+    Uses Apple's public iTunes lookup and customer-reviews RSS (JSON) feeds: no key needed,
+    and they answer cloud servers."""
+    app_id, country = appstore_id(url)
+    info = requests.get("https://itunes.apple.com/lookup",
+                        params={"id": app_id, "country": country}, timeout=15)
+    info.raise_for_status()
+    results = info.json().get("results", [])
+    if not results:
+        raise NotAnApp(f"The App Store has no app with id {app_id} in this country's store. "
+                       "Check the link: it should look like apps.apple.com/in/app/name/id123456789.")
+    info = results[0]
+
+    found = []
+    for page in range(1, APPSTORE_PAGES + 1):
+        r = requests.get(f"https://itunes.apple.com/{country}/rss/customerreviews/page={page}"
+                         f"/id={app_id}/sortby=mosthelpful/json", timeout=15)
+        if r.status_code != 200:
+            break
+        entries = r.json().get("feed", {}).get("entry", [])
+        entries = entries if isinstance(entries, list) else [entries]
+        if not entries:
+            break
+        for e in entries:
+            body = e.get("content", {}).get("label", "").strip()
+            title = e.get("title", {}).get("label", "").strip()
+            try:
+                stars = int(e["im:rating"]["label"])
+            except (KeyError, ValueError):
+                stars = None
+            if _words(body) >= 3:
+                # The headline is part of the opinion ("Worst update ever"), so keep it
+                found.append({"text": f"{title}. {body}" if title else body, "stars": stars})
+
+    found = _dedupe(found)
+    english = [r for r in found if _looks_english(r["text"])]
+    return {
+        "url": f"https://apps.apple.com/{country}/app/id{app_id}",
+        "title": info.get("trackName", f"App {app_id}"),
+        "method": "most helpful App Store reviews",
+        "skipped_non_english": len(found) - len(english),
+        "reviews": english,
+        "app": {"store": "App Store", "developer": info.get("artistName"),
+                "score": info.get("averageUserRating"), "ratings": info.get("userRatingCount"),
+                "icon": info.get("artworkUrl100")},
     }
 
 

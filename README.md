@@ -1,7 +1,7 @@
 <h1 align="center">textlens</h1>
 
 <p align="center">
-  <b>What are users saying about an app? Paste a Google Play link and find out.</b><br>
+  <b>What are users saying about an app? Paste a Google Play or App Store link and find out.</b><br>
   Review scraping, text cleaning, LSA sentiment classification and LDA/LSA topic modelling.
 </p>
 
@@ -21,9 +21,11 @@
 
 ## What it does
 
-Paste a **Google Play app link** (or just its package name, like `com.whatsapp`) and textlens:
+Paste a **Google Play app link** (or just its package name, like `com.whatsapp`) or an **Apple App Store
+link** (like `https://apps.apple.com/in/app/whatsapp-messenger/id310633997`) and textlens:
 
-1. **Scrapes** the app's 200 most relevant reviews from Google Play, each with its star rating
+1. **Scrapes** the app's 200 most relevant reviews from Google Play (or most helpful from the App Store),
+   each with its star rating
 2. **Cleans** the text (lowercase, remove noise, stopwords, lemmatize)
 3. **Classifies** every review as **positive, neutral or negative** with an **LSA** model
    (TF-IDF → Truncated SVD → Logistic Regression), trained on 80,945 star-rated Google Play reviews
@@ -41,15 +43,16 @@ Paste a **Google Play app link** (or just its package name, like `com.whatsapp`)
 | **Sentiment model** | TF-IDF (1–2 grams) → LSA (400 dimensions) → Logistic Regression, 3 classes |
 | **Accuracy** | 62.1% on an even test set from 10 unseen apps (guessing: 33%), 80.8% on their real mix of reviews |
 | **Topics** | LDA (word counts, perplexity) or LSA (TF-IDF + SVD) |
-| **Backend** | Python, FastAPI, scikit-learn, NLTK (WordNet), google-play-scraper |
+| **Backend** | Python, FastAPI, scikit-learn, NLTK (WordNet), google-play-scraper, Apple's iTunes feeds |
 | **Frontend** | Plain HTML, CSS and JavaScript, with a WebGL glass lens |
 | **Hosting** | Vercel |
 
-### Why Google Play and not Amazon?
+### Why app stores and not Amazon?
 Amazon (and Flipkart, Trustpilot, Yelp...) block requests that come from cloud servers like
 Vercel's, so on the hosted site an Amazon link always fails. Google Play answers from anywhere, gives
 every review a 1–5 star rating, and has hundreds of reviews per app instead of Amazon's 8–10 per page.
-Other links still go through a general review scraper, which works for sites that don't block it
+The Apple App Store works the same way: Apple's public iTunes lookup and customer-reviews feeds need no
+key and answer cloud servers too. Other links still go through a general review scraper, which works for sites that don't block it
 (Amazon.in works when you run the app on your own laptop).
 
 ## Project structure
@@ -83,7 +86,12 @@ uvicorn app:app --reload
 ```
 
 Open http://127.0.0.1:8000 and click one of the sample apps, or paste a link such as
-`https://play.google.com/store/apps/details?id=com.whatsapp` (or just `com.whatsapp`).
+`https://play.google.com/store/apps/details?id=com.whatsapp` (or just `com.whatsapp`), or an App Store
+link such as `https://apps.apple.com/in/app/spotify-music-and-podcasts/id324684580`.
+
+Use **Python 3.12**: the pinned numpy and scikit-learn versions (needed to load the saved model) have no
+wheels for newer Pythons. With [uv](https://docs.astral.sh/uv/): `uv venv --python 3.12` then
+`uv pip install -r requirements.txt`.
 
 ## Retrain the model (optional)
 
@@ -106,6 +114,10 @@ python3 train_model.py
   from the Indian store, each with the reviewer's **1–5 stars**.
 - "Most relevant" reviews are longer (about 65 words on average) than the newest ones (about 6 words,
   mostly "good app"), so they carry more for the model and the topics to work with.
+- **App Store links** (`apps.apple.com/<country>/app/<name>/id<number>`): the `id` number and the country
+  go to Apple's public iTunes **lookup** (name, rating) and **customer-reviews RSS feed** (JSON, 50 reviews a
+  page), sorted by *most helpful*, 4 pages = 200 reviews. Each review's headline is kept in front of its text,
+  because the headline is part of the opinion ("Worst update ever").
 - Reviews not written in English are skipped: a review counts as English when it uses Latin letters
   and at least 60% of its words are in the WordNet dictionary.
 
@@ -179,5 +191,9 @@ Notes:
 - The model reads words, not meaning: sarcasm ("great, another update that breaks login") fools it.
 - 3-star reviews are hard to classify for any model, because they mix praise and complaints.
 - Only English reviews are classified.
+- On the App Store, many "most helpful" reviews are long-time users who left 5 stars years ago and later
+  added a complaint, so the model disagrees with the stars more often there (it swapped positive and negative
+  on 26% of Spotify's App Store reviews, against 6% on Google Play). Reading those reviews, the model is
+  usually right and the stars are stale.
 - `google-play-scraper` reads Google Play's own web endpoints, not an official API, so a change on
   Google's side can break it until the library is updated.

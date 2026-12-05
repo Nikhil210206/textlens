@@ -257,7 +257,7 @@
       : esc(src.title);
     let how = `${fmt(src.n_reviews)} reviews read from the ${esc(src.method)}.`;
     if (src.app && src.app.score)
-      how += ` Play Store rating ${src.app.score.toFixed(1)} from ${fmt(src.app.ratings)} ratings.`;
+      how += ` ${esc(src.app.store || "Play Store")} rating ${src.app.score.toFixed(1)} from ${fmt(src.app.ratings)} ratings.`;
     if (src.skipped_non_english) how += ` Skipped ${src.skipped_non_english} non-English.`;
     $("#source-line").innerHTML = `${where}<br>${how}`;
 

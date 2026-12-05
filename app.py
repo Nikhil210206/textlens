@@ -1,5 +1,5 @@
 """
-FastAPI backend for textlens: Google Play review sentiment and topics.
+FastAPI backend for textlens: Google Play and App Store review sentiment and topics.
 
 Run locally:   uvicorn app:app --reload      ->  http://127.0.0.1:8000
 On Vercel:     this file is detected automatically as the Python (FastAPI) entrypoint.
@@ -69,7 +69,7 @@ def blocked_message(url: str, e: Exception) -> str:
     else:
         why = f"Could not reach {host} ({type(e).__name__})."
     return (why + " Shops like Amazon and Flipkart block requests from cloud servers like the one "
-            "this site runs on. Paste a Google Play app link instead, or paste the reviews.")
+            "this site runs on. Paste a Google Play or App Store link instead, or paste the reviews.")
 
 
 @app.post("/api/analyze")
@@ -86,6 +86,13 @@ def analyze(req: AnalyzeRequest):
             raise HTTPException(404, str(e))
         except Exception as e:
             raise HTTPException(502, f"Google Play didn't answer ({type(e).__name__}). Try again in a moment.")
+    elif req.url and req.url.strip() and nlp.appstore_id(req.url):
+        try:
+            source = nlp.appstore_reviews(req.url)
+        except nlp.NotAnApp as e:
+            raise HTTPException(404, str(e))
+        except Exception as e:
+            raise HTTPException(502, f"The App Store didn't answer ({type(e).__name__}). Try again in a moment.")
     elif req.url and req.url.strip():
         # Any other page: the general review scraper. Works for some sites; Amazon and most
         # shops block requests from cloud servers, which is where this site runs.
@@ -95,7 +102,7 @@ def analyze(req: AnalyzeRequest):
         except (requests.exceptions.RequestException, nlp.EmptyPage) as e:
             raise HTTPException(400, blocked_message(url, e))
     else:
-        raise HTTPException(400, "Paste a Google Play app link, or paste some reviews.")
+        raise HTTPException(400, "Paste a Google Play or App Store link, or paste some reviews.")
 
     reviews = source["reviews"]
     if len(reviews) < 3:
@@ -104,16 +111,17 @@ def analyze(req: AnalyzeRequest):
         if host.endswith("amazon.com"):
             raise HTTPException(422, "Amazon.com only shows reviews to signed-in users, so there is "
                                      "nothing to scrape. Use the same product on Amazon.in.")
-        if host == "play.google.com":
+        if host in ("play.google.com", "apps.apple.com"):
+            store = "Google Play" if host == "play.google.com" else "the App Store"
             raise HTTPException(422, f"{source['title']} has only {len(reviews)} English reviews on "
-                                     "Google Play, too few to analyse. Try a more popular app.")
+                                     f"{store}, too few to analyse. Try a more popular app.")
         if not reviews and not skipped:
             if "amazon." in host:
                 raise HTTPException(422, "This Amazon product has no customer reviews to read yet. "
                                          "New listings often have none. Try a product that has been "
                                          "on sale for a while.")
             raise HTTPException(422, "No customer reviews found on this page. textlens reads app "
-                                     "reviews: paste a Google Play app link.")
+                                     "reviews: paste a Google Play or App Store link.")
         note = f" ({skipped} more were not in English)" if skipped else ""
         raise HTTPException(422, f"Found only {len(reviews)} English reviews here{note}. "
                                  "That's too few to analyse. Try a page with more reviews.")
