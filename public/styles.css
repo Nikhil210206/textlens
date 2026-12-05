@@ -39,7 +39,7 @@
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 96px; }
+html { scroll-behavior: smooth; scroll-padding-top: 96px; overflow-x: clip; }   /* so body keeps its own clip below */
 body {
   overflow-x: clip;                 /* rotated stickers never widen the page; clip keeps sticky working */
   margin: 0;

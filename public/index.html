@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@200..600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=16">
+  <link rel="stylesheet" href="/styles.css?v=17">
   <script>
     // show the loader only when motion is welcome; never let it block the page for long
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -241,7 +241,7 @@
           <h3>From web page to clean text</h3>
           <ul class="rows steps">
             <li><strong>Scrape</strong><span>Download the page with requests and parse it with BeautifulSoup.</span></li>
-            <li><strong>Find the reviews</strong><span>From a Play Store link we take the package name (com.whatsapp) and ask Google Play for its most relevant English reviews; from an App Store link we take the app id (id310633997) and read Apple's most helpful reviews. Each comes with the reviewer's 1 to 5 stars. Reviews not written in English are skipped, because the model only knows English.</span></li>
+            <li><strong>Find the reviews</strong><span>From a Play Store link we take the package name (com.whatsapp) and ask Google Play for its most relevant English reviews; from an App Store link we take the app id (id310633997) and read Apple's most helpful reviews, adding the ones shown in 12 English-speaking App Stores when Apple's feed has few. Each comes with the reviewer's 1 to 5 stars. Reviews not written in English are skipped, because the model only knows English.</span></li>
             <li><strong>Normalise</strong><span>Lowercase, turn "n't" into "not", remove links, e-mails, numbers and punctuation.</span></li>
             <li><strong>Stopwords</strong><span>Remove common words like "the" and "is" for the topics and word counts. The sentiment model keeps them, because "but", "only" and "too" are what make a review neutral. Negations like "not" are always kept.</span></li>
             <li><strong>Lemmatize</strong><span>Reduce words to their dictionary form with WordNet: "batteries" becomes "battery".</span></li>
@@ -372,10 +372,10 @@
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.13/dist/lenis.min.js"></script>
-<script src="/glass.js?v=16"></script>
-<script src="/dither.js?v=16"></script>
-<script src="/pixelart.js?v=16"></script>
-<script src="/motion.js?v=16"></script>
-<script src="/app.js?v=16"></script>
+<script src="/glass.js?v=17"></script>
+<script src="/dither.js?v=17"></script>
+<script src="/pixelart.js?v=17"></script>
+<script src="/motion.js?v=17"></script>
+<script src="/app.js?v=17"></script>
 </body>
 </html>
