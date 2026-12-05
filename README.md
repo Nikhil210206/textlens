@@ -59,7 +59,6 @@ Below: Khan Academy on Google Play, 200 reviews.
 <p align="center"><sub><b>Left:</b> how much text the cleaning removed. <b>Right:</b> the LDA topics, each with the sentiment of its reviews.</sub></p>
 
 <p align="center">
-  <img src="docs/portal.png" alt="Scrolling zooms through the o of look closer into an orange dither field." width="49%">
   <img src="docs/method.png" alt="How it works, on a dark page: 62.1% accuracy on a balanced test set, 80.8% on the real mix, against 33.3% for guessing." width="49%">
 </p>
 <p align="center"><sub>Scrolling zooms through the "o" of <i>look closer</i> into the <b>Method</b> page: how the model was trained and how well it does.</sub></p>
