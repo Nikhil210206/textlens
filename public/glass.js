@@ -212,7 +212,7 @@
     wall.height = h;
     const ctx = wall.getContext("2d");
 
-    ctx.fillStyle = css("--ground");
+    ctx.fillStyle = "#ffffff";          // white, so multiply-blending lets the glass panel show through
     ctx.fillRect(0, 0, w, h);
 
     // glow behind the glass's resting place (the only gradients in the system)

@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>What are users saying about an app? Paste a Google Play or App Store link and find out.</b><br>
-  Review scraping, text cleaning, LSA sentiment classification and LDA topic modelling.
+  Review scraping and LSA sentiment classification: positive, neutral or negative.
 </p>
 
 <p align="center">
@@ -25,17 +25,17 @@ Paste a **Google Play app link** (or just its package name, like `com.whatsapp`)
 link** (like `https://apps.apple.com/in/app/whatsapp-messenger/id310633997`), or your own reviews, one per
 line. textlens then:
 
-1. **Fetches** up to 200 reviews, each with the reviewer's 1–5 star rating
-2. **Cleans** the text (lowercase, remove noise and stopwords, lemmatize)
-3. **Classifies** every review as **positive, neutral or negative** with an **LSA** model
+1. **Fetches** up to 200 reviews
+2. **Classifies** every review as **positive, neutral or negative** with an **LSA** model
    (TF-IDF → Truncated SVD → Logistic Regression), trained on 80,945 star-rated Google Play reviews
-4. **Checks itself** against the reviewers' own star ratings
-5. **Finds the topics** people talk about with **LDA**, and the sentiment of each topic
+3. **Shows only the result**: the overall verdict, the positive / neutral / negative split, the happiest and
+   unhappiest reviews, and every review with its label. The preprocessing (cleaning, stopwords, lemmatizing)
+   runs in the backend and is not shown.
 
 <p align="center">
-  <img src="docs/home.png" alt="The form: paste a link, pick a sample app (WhatsApp, Swiggy, Duolingo, Spotify iOS), choose how many LDA topics, then Read the reviews. Beside it a dithered lens with an asterisk." width="100%">
+  <img src="docs/home.png" alt="The form: paste a link, pick a sample app (WhatsApp, Swiggy, Duolingo, Spotify iOS), then Read the reviews. Beside it a dithered lens with an asterisk." width="100%">
 </p>
-<p align="center"><sub>Paste a link or pick a sample app, choose how many topics, and read the reviews.</sub></p>
+<p align="center"><sub>Paste a link or pick a sample app, and read the reviews.</sub></p>
 
 ## The results
 
@@ -53,18 +53,7 @@ Below: Khan Academy on Google Play, 200 reviews.
 <p align="center"><sub><b>Left:</b> the classifier's split, checked against the reviewers' own stars. <b>Right:</b> every review with its label and probabilities. Long lists show a few rows, then unfold more.</sub></p>
 
 <p align="center">
-  <img src="docs/cleaning.png" alt="What we cleaned: 56.6% of the words were removed, 11,349 words in and 4,921 out, and the cleaning steps." width="49%">
-  <img src="docs/topics.png" alt="What they talk about: four LDA topics, such as download video course and like math learning, each with its own positive, neutral and negative bar." width="49%">
-</p>
-<p align="center"><sub><b>Left:</b> how much text the cleaning removed. <b>Right:</b> the LDA topics, each with the sentiment of its reviews.</sub></p>
-
-<p align="center">
-  <img src="docs/method.png" alt="How it works, on a dark page: 62.1% accuracy on a balanced test set, 80.8% on the real mix, against 33.3% for guessing." width="49%">
-</p>
-<p align="center"><sub>Scrolling zooms through the "o" of <i>look closer</i> into the <b>Method</b> page: how the model was trained and how well it does.</sub></p>
-
-<p align="center">
-  <img src="docs/mobile.png" alt="The site on a phone: the home page, the feeling section and the topics." width="100%">
+  <img src="docs/mobile.png" alt="The site on a phone: the home page, the feeling section." width="100%">
 </p>
 <p align="center"><sub>It works on phones too.</sub></p>
 
@@ -72,9 +61,8 @@ Below: Khan Academy on Google Play, 200 reviews.
 |---|---|
 | **Sentiment model** | TF-IDF (1–2 grams, 15,000 terms) → LSA (400 dimensions) → Logistic Regression, 3 classes |
 | **Accuracy** | 62.1% on an even test set from 10 unseen apps (guessing: 33%), 80.8% on their real mix of reviews |
-| **Topics** | LDA on word counts, 2–10 topics, with perplexity |
 | **Backend** | Python, FastAPI, scikit-learn, NLTK (WordNet), google-play-scraper, Apple's iTunes lookup and review pages |
-| **Frontend** | Plain HTML, CSS and JavaScript. WebGL shaders for the glass lens and the dither fields, 2D-canvas pixel art, GSAP ScrollTrigger and Lenis for scrolling |
+| **Frontend** | Plain HTML, CSS and JavaScript. 2D-canvas pixel art for the face and the dithered split bar |
 | **Hosting** | Vercel |
 
 ### Why app stores and not Amazon?
@@ -90,7 +78,7 @@ Other links still go through a general review scraper, which works for sites tha
 ```
 textlens/
 ├── app.py              FastAPI backend: /api/analyze, /api/model, serves the site
-├── nlp_pipeline.py     All the NLP: get reviews, clean, LSA classifier, LDA topics
+├── nlp_pipeline.py     All the NLP: get reviews, clean (backend only), LSA classifier
 ├── train_model.py      Downloads the training reviews, trains the model, saves it
 ├── model/
 │   └── sentiment_lsa.joblib   the trained model (+ its test metrics)
@@ -100,10 +88,7 @@ textlens/
 │   ├── index.html
 │   ├── styles.css
 │   ├── app.js          calls the API and draws the results
-│   ├── glass.js        the WebGL glass lens over the word wall
-│   ├── dither.js       WebGL dither shader: the hero lens, the capsule, the page backgrounds
-│   ├── pixelart.js     dithered pixel pictures and the dithered stacked bars
-│   └── motion.js       smooth scrolling, the scroll-through-the-"o" portal, cursor and moods
+│   └── pixelart.js     dithered pixel pictures and the dithered split bar
 ├── requirements.txt
 └── .vercelignore
 ```
@@ -212,10 +197,12 @@ reviews are neutral, "leaning positive/negative" when one side is 15 points ahea
 `POST /api/analyze`
 
 ```json
-{ "url": "https://play.google.com/store/apps/details?id=com.whatsapp", "n_topics": 4 }
+{ "url": "https://play.google.com/store/apps/details?id=com.whatsapp" }
 ```
 
 Send `"text": "review one\nreview two\n..."` instead of `url` to classify pasted reviews (one per line).
+
+`GET /api/search?q=whatsapp` finds apps by name on Google Play and the App Store (used by the search box).
 
 `GET /api/model` returns the classifier's test metrics and confusion matrix.
 
@@ -231,7 +218,7 @@ Notes:
 - `scikit-learn==1.6.1` and `numpy==1.26.4` are pinned to the versions used to train the model.
 - The first request after the site has been idle takes a few extra seconds while the server starts
   and loads the model.
-- The site's files are sent with `Cache-Control: no-cache` and versioned (`app.js?v=17`), so a new
+- The site's files are sent with `Cache-Control: no-cache` and versioned (`app.js?v=30`), so a new
   deploy shows up on the next page load.
 
 ## Limitations

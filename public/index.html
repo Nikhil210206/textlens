@@ -4,52 +4,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>textlens — what are users saying?</title>
-  <meta name="description" content="Paste a Google Play or App Store link. textlens reads its reviews, cleans them, classifies each one as positive, neutral or negative with an LSA model and finds the topics with LDA.">
+  <meta name="description" content="Paste a Google Play or App Store link. textlens reads its reviews and classifies each one as positive, neutral or negative.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@200..600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=17">
-  <script>
-    // show the loader only when motion is welcome; never let it block the page for long
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      document.documentElement.classList.add("is-loading");
-      setTimeout(function () { document.documentElement.classList.remove("is-loading"); }, 5000);
-    }
-  </script>
+  <link rel="stylesheet" href="/styles.css?v=56">
 </head>
 <body>
 
-<div class="loader" id="loader" aria-hidden="true">
-  <canvas id="loader-canvas"></canvas>
-  <div class="loader-ui">
-    <span class="mono loader-tag">[ textlens ]</span>
-    <span class="mono loader-line">reading the room<span class="caret">_</span></span>
-    <span class="loader-count" id="loader-count">000</span>
-  </div>
-</div>
-
 <div class="cursor" id="cursor" aria-hidden="true"><span class="cursor-in"></span></div>
-<canvas class="grain" id="grain" aria-hidden="true"></canvas>
 
 <header class="top">
-  <a class="name" href="#read">textlens</a>
-  <nav class="navpill" aria-label="Sections">
-    <span class="navpill-indicator" aria-hidden="true"></span>
-    <a href="#read" class="is-active">Read</a>
-    <a href="#feeling" data-needs-result>Feeling</a>
-    <a href="#cleaning" data-needs-result>Cleaning</a>
-    <a href="#topics" data-needs-result>Topics</a>
-    <a href="#method">Method</a>
-  </nav>
   <a class="btn btn-primary btn-small" href="#read" id="new-analysis">New analysis</a>
 </header>
 
 <main>
   <!-- ===================== HERO + INPUT ===================== -->
   <section id="read" class="hero">
-    <div class="stage" id="stage">
-      <canvas id="glass" aria-hidden="true"></canvas>
-      <div class="wall-fallback" id="wall-fallback" aria-hidden="true">textlens</div>
+    <div class="giant" role="img" aria-label="textlens">
+      <span class="g-text" aria-hidden="true">text</span><span class="g-lens" aria-hidden="true"><span class="g-glow"></span>lens<svg class="g-star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17"/></svg></span>
     </div>
 
     <div class="hero-copy">
@@ -59,7 +32,7 @@
 
       <div class="hero-grid">
       <div class="hero-left">
-      <p class="lead">Paste a Google Play or App Store link. We read up to 200 of its reviews, clean them, and sort each one into positive, neutral or negative.</p>
+      <p class="lead">Type an app name or paste its Play Store or App Store link. We read its reviews and tell you if people feel positive, neutral or negative.</p>
 
       <form id="analyze-form" class="analyze" autocomplete="off">
         <div class="segmented" id="source-switch" role="radiogroup" aria-label="Input">
@@ -72,8 +45,9 @@
           <label class="url-pill" id="url-pill">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
             <span class="sr-only">Google Play or App Store link</span>
-            <input type="text" id="url" name="url" inputmode="url" placeholder="play.google.com/store/apps/details?id=com.whatsapp">
+            <input type="text" id="url" name="url" inputmode="url" placeholder="Type an app name or paste a link" role="combobox" aria-expanded="false" aria-controls="suggest" aria-autocomplete="list">
           </label>
+          <ul class="suggest" id="suggest" role="listbox" aria-label="Matching apps" data-lenis-prevent hidden></ul>
           <p class="hint">Play links end in <code>?id=com.something</code>, App Store links in <code>/id123456789</code>. A bare package name works too.</p>
           <p class="samples"><span class="mono samples-label">no link? try</span>
             <button type="button" class="sample" data-url="https://play.google.com/store/apps/details?id=com.whatsapp">WhatsApp</button>
@@ -89,25 +63,12 @@
           <textarea id="text" rows="7" placeholder="Paste reviews, one per line.&#10;Battery lasts all day and the screen is gorgeous.&#10;It's okay for the price, nothing special.&#10;Stopped working after two weeks. Avoid."></textarea>
         </label>
 
-        <div class="options">
-          <div class="option">
-            <span class="option-label" id="topics-label">LDA topics</span>
-            <div class="stepper" aria-labelledby="topics-label">
-              <button type="button" id="topics-minus" aria-label="Fewer topics"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
-              <output id="topics-count" aria-live="polite">4 topics</output>
-              <button type="button" id="topics-plus" aria-label="More topics"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
-            </div>
-          </div>
-        </div>
-
         <button type="submit" class="btn btn-primary btn-wide" id="submit" aria-label="Read the reviews">
           <span class="btn-fill" aria-hidden="true"></span>
           <span class="btn-steps" aria-hidden="true">
             <span>Read the reviews</span>
             <span>Fetching reviews</span>
-            <span>Cleaning the text</span>
             <span>Classifying each one</span>
-            <span>Finding the topics</span>
           </span>
           <span class="btn-count mono" aria-hidden="true"></span>
           <span class="btn-disc" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
@@ -127,7 +88,7 @@
           <canvas id="specimen-canvas" aria-hidden="true"></canvas>
           <svg class="lens-ring" viewBox="0 0 200 200" aria-hidden="true">
             <defs><path id="ring-path" d="M100,100 m-93,0 a93,93 0 1,1 186,0 a93,93 0 1,1 -186,0"/></defs>
-            <text><textPath href="#ring-path">up to 200 reviews * positive * neutral * negative * lda topics * </textPath></text>
+            <text><textPath href="#ring-path">up to 200 reviews * positive * neutral * negative * </textPath></text>
           </svg>
         </div>
         <span class="sticker sticker-a mono" aria-hidden="true">play + app store</span>
@@ -136,12 +97,11 @@
         <div class="ticket" id="demo">
           <div class="ticket-head mono">
             <span id="demo-no">review #0001</span>
-            <ol class="demo-steps" aria-hidden="true"><li>read</li><li>clean</li><li>classify</li></ol>
+            <ol class="demo-steps" aria-hidden="true"><li>read</li><li>classify</li></ol>
           </div>
           <p class="demo-text" id="demo-text">Battery lasts all day and the screen is gorgeous.</p>
           <div class="ticket-cut" aria-hidden="true"></div>
           <div class="ticket-foot">
-            <p class="demo-clean mono" id="demo-clean"></p>
             <div class="demo-prob-row">
               <div class="prob" id="demo-prob" aria-hidden="true"><span class="Positive"></span><span class="Neutral"></span><span class="Negative"></span></div>
             </div>
@@ -158,7 +118,6 @@
 
     <!-- Feeling -->
     <section id="feeling" class="field">
-      <div class="sheet-bg" aria-hidden="true"><canvas id="feeling-bg"></canvas></div>
       <div class="wrap">
         <canvas class="dither-art art-corner" id="feeling-art" data-art="meh" data-palette="ink" data-n="24" data-cell="5" aria-hidden="true"></canvas>
         <h2 class="rise">how it feels</h2>
@@ -184,23 +143,6 @@
           <ul class="rows" id="sentiment-bars"></ul>
         </div>
 
-        <div class="group reveal" id="rating-group" hidden>
-          <h3>Checked against the real stars</h3>
-          <p class="group-lead" id="rating-caption"></p>
-          <ul class="rows" id="rating-bars"></ul>
-        </div>
-
-        <div class="group split reveal">
-          <div>
-            <h3>Happiest reviews</h3>
-            <ul class="rows quotes" id="most-positive"></ul>
-          </div>
-          <div>
-            <h3>Unhappiest reviews</h3>
-            <ul class="rows quotes" id="most-negative"></ul>
-          </div>
-        </div>
-
         <div class="group reveal">
           <div class="group-head">
             <h3>Every review, labelled</h3>
@@ -223,111 +165,8 @@
       </div>
     </section>
 
-    <!-- Cleaning -->
-    <section id="cleaning" class="field field-surface">
-      <div class="sheet-bg" aria-hidden="true"><canvas id="cleaning-bg"></canvas></div>
-      <div class="wrap">
-        <canvas class="dither-art art-corner" data-art="star" data-palette="amber" data-n="24" data-cell="5" aria-hidden="true"></canvas>
-        <h2 class="rise">what we cleaned</h2>
-        <div class="verdict reveal">
-          <div>
-            <div class="number-xl" id="removed-number">0%</div>
-            <p class="lead" id="removed-caption"></p>
-          </div>
-          <div class="meters" id="clean-meters"></div>
-        </div>
-
-        <div class="group reveal">
-          <h3>From web page to clean text</h3>
-          <ul class="rows steps">
-            <li><strong>Scrape</strong><span>Download the page with requests and parse it with BeautifulSoup.</span></li>
-            <li><strong>Find the reviews</strong><span>From a Play Store link we take the package name (com.whatsapp) and ask Google Play for its most relevant English reviews; from an App Store link we take the app id (id310633997) and read Apple's most helpful reviews, adding the ones shown in 12 English-speaking App Stores when Apple's feed has few. Each comes with the reviewer's 1 to 5 stars. Reviews not written in English are skipped, because the model only knows English.</span></li>
-            <li><strong>Normalise</strong><span>Lowercase, turn "n't" into "not", remove links, e-mails, numbers and punctuation.</span></li>
-            <li><strong>Stopwords</strong><span>Remove common words like "the" and "is" for the topics and word counts. The sentiment model keeps them, because "but", "only" and "too" are what make a review neutral. Negations like "not" are always kept.</span></li>
-            <li><strong>Lemmatize</strong><span>Reduce words to their dictionary form with WordNet: "batteries" becomes "battery".</span></li>
-          </ul>
-        </div>
-
-        <div class="group reveal">
-          <h3>Before and after</h3>
-          <ul class="rows before-after" id="examples"></ul>
-        </div>
-
-        <div class="group reveal">
-          <h3>Most frequent words after cleaning</h3>
-          <ul class="rows bars" id="top-words"></ul>
-        </div>
-      </div>
-    </section>
-
-    <!-- Topics -->
-    <section id="topics" class="field">
-      <div class="sheet-bg" aria-hidden="true"><canvas id="topics-bg"></canvas></div>
-      <div class="wrap">
-        <canvas class="dither-art art-corner" data-art="bubble" data-palette="green" data-n="24" data-cell="5" aria-hidden="true"></canvas>
-        <h2 class="rise">what they talk about</h2>
-        <p class="lead" id="topics-caption"></p>
-        <ul class="rows topics reveal" id="topic-list"></ul>
-      </div>
-    </section>
   </div>
 
-  <!-- ===================== METHOD ===================== -->
-  <!-- scroll in and the lens opens: a circle grows until it is the next page -->
-  <div class="portal" id="portal" aria-hidden="true">
-    <div class="portal-pin">
-      <div class="portal-hole"><canvas id="portal-canvas"></canvas></div>
-      <p class="portal-title" id="portal-title"><span>look cl</span><span class="portal-o" id="portal-o"></span><span>ser.</span></p>
-      <div class="portal-foot mono">
-        <span>scroll into the o</span>
-        <span class="portal-bar"><i id="portal-bar"></i></span>
-        <span>how it works</span>
-      </div>
-    </div>
-  </div>
-
-  <section id="method" class="field page-dark">
-    <canvas class="page-bg" id="method-bg" aria-hidden="true"></canvas>
-    <div class="wrap">
-      <canvas class="dither-art art-corner" data-art="glass" data-palette="night" data-n="24" data-cell="5" aria-hidden="true"></canvas>
-      <h2 class="rise">how it works</h2>
-      <div class="verdict reveal">
-        <div>
-          <div class="number-xl" id="accuracy-number">—</div>
-          <p class="lead" id="accuracy-caption">Loading the model…</p>
-        </div>
-        <div class="meters" id="accuracy-meters"></div>
-      </div>
-
-      <div class="group reveal">
-        <h3>The sentiment classifier</h3>
-        <ul class="rows steps">
-          <li><strong>Training data</strong><span id="data-step">Google Play reviews with star ratings. 1–2 stars count as negative, 3 stars as neutral, 4–5 stars as positive.</span></li>
-          <li><strong>TF-IDF</strong><span>Each review becomes a vector of word and word-pair weights: frequent in this review, rare across all reviews means important.</span></li>
-          <li><strong>LSA</strong><span id="lsa-step">Truncated SVD squeezes the TF-IDF matrix into a few hundred latent "concept" dimensions, so words used in similar contexts land close together.</span></li>
-          <li><strong>Logistic regression</strong><span>Gives every review a probability for positive, neutral and negative. The highest wins; that probability is the confidence you see next to each review.</span></li>
-        </ul>
-      </div>
-
-      <div class="group split reveal">
-        <div>
-          <h3>Confusion matrix</h3>
-          <p class="group-lead" id="matrix-caption"></p>
-          <table class="matrix" id="matrix">
-            <thead><tr><th></th><th scope="col">Predicted negative</th><th scope="col">Predicted neutral</th><th scope="col">Predicted positive</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <div>
-          <h3>Topic modelling</h3>
-          <ul class="rows steps compact">
-            <li><strong>LDA</strong><span>Latent Dirichlet Allocation on word counts. Every review is a mix of topics, every topic a mix of words.</span></li>
-            <li><strong>Note</strong><span>Words found in more than half of the reviews, usually the app's own name, are left out so the topics show what differs.</span></li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
 </main>
 
 <footer class="footer">
@@ -347,9 +186,6 @@
         <ul>
           <li><a href="#read" class="footer-link">Read</a></li>
           <li><a href="#feeling" class="footer-link" data-needs-result>Feeling</a></li>
-          <li><a href="#cleaning" class="footer-link" data-needs-result>Cleaning</a></li>
-          <li><a href="#topics" class="footer-link" data-needs-result>Topics</a></li>
-          <li><a href="#method" class="footer-link">Method</a></li>
         </ul>
       </nav>
       <div>
@@ -361,10 +197,10 @@
     </div>
     <p class="small footer-meta">NLP and text mining mini project.</p>
   </div>
-  <div class="wordmark" id="wordmark" aria-hidden="true" data-cursor="zoom">
-    <canvas id="wordmark-canvas"></canvas>
-    <span class="wordmark-text">textlens</span>
-  </div>
+<div class="stage" id="stage">
+      <canvas id="glass" aria-hidden="true"></canvas>
+      <div class="wall-fallback" id="wall-fallback" aria-hidden="true">textlens</div>
+    </div>
 </footer>
 
 <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
@@ -372,10 +208,10 @@
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.13/dist/lenis.min.js"></script>
-<script src="/glass.js?v=17"></script>
-<script src="/dither.js?v=17"></script>
-<script src="/pixelart.js?v=17"></script>
-<script src="/motion.js?v=17"></script>
-<script src="/app.js?v=17"></script>
+<script src="/glass.js?v=56"></script>
+<script src="/dither.js?v=56"></script>
+<script src="/pixelart.js?v=56"></script>
+<script src="/motion.js?v=56"></script>
+<script src="/app.js?v=56"></script>
 </body>
 </html>

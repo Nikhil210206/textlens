@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup
-from google_play_scraper import Sort, app as play_app, reviews as play_review_list
+from google_play_scraper import Sort, app as play_app, reviews as play_review_list, search as play_search
 from google_play_scraper.exceptions import NotFoundError
 import nltk
 from sklearn.decomposition import LatentDirichletAllocation, TruncatedSVD
@@ -100,6 +100,57 @@ def play_reviews(url: str, country: str = "in") -> dict:
                 "ratings": info.get("ratings"), "installs": info.get("installs"),
                 "icon": info.get("icon")},
     }
+
+
+# ---------------------------------------------------------------------------
+# 1b. Find an app by name (so nobody has to paste a link)
+# ---------------------------------------------------------------------------
+def _search_play(query: str, n: int) -> list[dict]:
+    hits = play_search(query, lang="en", country="in", n_hits=n + 2)
+    ids = [h["appId"] for h in hits if h.get("appId")]
+    missing = next((h for h in hits if not h.get("appId")), None)
+    if missing is not None:
+        # the library leaves the top, "featured" hit without a package name: read it off the results page
+        page = requests.get("https://play.google.com/store/search",
+                            params={"q": query, "c": "apps", "hl": "en", "gl": "in"},
+                            headers={"User-Agent": "Mozilla/5.0"}, timeout=10).text
+        for pid in dict.fromkeys(re.findall(r"/store/apps/details\?id=([\w.]+)", page)):
+            if pid not in ids:
+                missing["appId"] = pid
+                break
+    out = []
+    for h in hits:
+        if h.get("appId") and len(out) < n:
+            out.append({"store": "Play Store", "title": h["title"], "developer": h.get("developer"),
+                        "icon": (h.get("icon") or "").split("=")[0] + "=s96" if h.get("icon") else None,
+                        "url": f"https://play.google.com/store/apps/details?id={h['appId']}"})
+    return out
+
+
+def _search_appstore(query: str, n: int) -> list[dict]:
+    r = requests.get("https://itunes.apple.com/search", timeout=10,
+                     params={"term": query, "entity": "software", "country": "in", "limit": n})
+    r.raise_for_status()
+    return [{"store": "App Store", "title": a["trackName"], "developer": a.get("artistName"),
+             "icon": a.get("artworkUrl100") or a.get("artworkUrl60"),
+             "url": a["trackViewUrl"].split("?")[0]}
+            for a in r.json().get("results", []) if a.get("trackViewUrl")][:n]
+
+
+def search_apps(query: str, per_store: int = 4) -> list[dict]:
+    """Apps matching a name, from Google Play and the App Store. A store that fails is skipped."""
+    query = query.strip()
+    if len(query) < 2:
+        return []
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(_search_play, query, per_store), pool.submit(_search_appstore, query, per_store)]
+        out = []
+        for f in futures:
+            try:
+                out.append(f.result(timeout=15))
+            except Exception:
+                out.append([])
+    return out[0] + out[1]
 
 
 APPSTORE_PAGES = 4      # 50 reviews per page; Apple's feed stops at page 10
@@ -535,11 +586,20 @@ def parse_reviews(html: bytes, url: str) -> dict:
 
 
 def split_pasted(text: str) -> list[dict]:
-    """Pasted text: one review per line (or per sentence if it is one paragraph)."""
-    lines = [l.strip() for l in text.splitlines() if _words(l) >= 3]
-    if len(lines) < 2:
-        lines = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if _words(s) >= 3]
-    return _dedupe([{"text": l, "stars": None} for l in lines])[:MAX_REVIEWS]
+    """Pasted text: one review per line, even a single short line. Only one long paragraph
+    (several sentences, 40+ words) is split into a review per sentence."""
+    lines = [l.strip() for l in text.splitlines() if _words(l) >= 1]
+    if len(lines) == 1 and _words(lines[0]) >= 40:
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", lines[0]) if _words(s) >= 1]
+        if len(sentences) >= 3:
+            lines = sentences
+    seen, out = set(), []                      # drop exact repeats, but keep one-word reviews like "great"
+    for l in lines:
+        l = re.sub(r"\s+", " ", l).strip()
+        if l.lower() not in seen:
+            seen.add(l.lower())
+            out.append({"text": l, "stars": None})
+    return out[:MAX_REVIEWS]
 
 
 # ---------------------------------------------------------------------------

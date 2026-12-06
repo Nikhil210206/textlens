@@ -1,18 +1,20 @@
 """
-FastAPI backend for textlens: Google Play and App Store review sentiment and topics.
+FastAPI backend for textlens: Google Play and App Store review sentiment (positive / neutral / negative).
 
 Run locally:   uvicorn app:app --reload      ->  http://127.0.0.1:8000
 On Vercel:     this file is detected automatically as the Python (FastAPI) entrypoint.
 """
 
 import os
+import re
+from collections import Counter
 from urllib.parse import urlparse
 
-import numpy as np
 import requests
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 import nlp_pipeline as nlp
 
@@ -32,14 +34,21 @@ def get_bundle():
 class AnalyzeRequest(BaseModel):
     url: str | None = None
     text: str | None = None                 # optional: paste reviews, one per line
-    topic_method: str | None = None         # ignored: topics always use LDA (kept so old pages still work)
-    n_topics: int = Field(4, ge=2, le=10)
-    n_top_words: int = Field(8, ge=3, le=15)
+    # Old pages may still send these; they are accepted and ignored (the site now shows sentiment only).
+    topic_method: str | None = None
+    n_topics: int | None = None
+    n_top_words: int | None = None
 
 
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/search")
+def search(q: str = ""):
+    """Apps matching a name from Google Play and the App Store, so users don't need a link."""
+    return {"query": q, "results": nlp.search_apps(q[:80])}
 
 
 @app.get("/api/model")
@@ -111,7 +120,8 @@ def analyze(req: AnalyzeRequest):
     # App stores: analyse whatever is there, even a handful. Other pages need a few,
     # because one or two "reviews" there are usually bits of the page picked up by mistake.
     from_store = host in ("play.google.com", "apps.apple.com")
-    if len(reviews) < (1 if from_store else 3):
+    pasted = source["url"] is None            # the user's own text: even one review is fine
+    if len(reviews) < (1 if (from_store or pasted) else 3):
         skipped = source["skipped_non_english"]
         if host.endswith("amazon.com"):
             raise HTTPException(422, "Amazon.com only shows reviews to signed-in users, so there is "
@@ -134,58 +144,35 @@ def analyze(req: AnalyzeRequest):
 
     texts = [r["text"] for r in reviews]
 
-    # ---------- 2. Cleaning ----------
-    cleaned = [nlp.clean_text(t) for t in texts]
-
-    # ---------- 3. Sentiment: TF-IDF -> LSA -> Logistic Regression ----------
+    # ---------- 2. Sentiment: TF-IDF -> LSA -> Logistic Regression ----------
     pred = nlp.predict_sentiment(get_bundle()["model"], texts)
 
-    # ---------- 4. Topic modelling ----------
-    topics = nlp.topic_model(cleaned, n_topics=req.n_topics, n_top_words=req.n_top_words)
+    # The most-used words in these reviews: they fill the glass word wall in the page footer.
+    freq = nlp.word_frequencies([nlp.clean_text(t) for t in texts], 24)
+    wall_words = [w for w in freq["word"].tolist() if len(w) > 2 and w != "app"][:18]
+    if len(wall_words) < 12:        # short or pasted text: fall back to the words as typed
+        raw = Counter(re.findall(r"[a-z][a-z']+", " ".join(texts).lower()))
+        extra = [w for w, _ in raw.most_common() if w not in wall_words and w != "app"]
+        wall_words += ([w for w in extra if w not in ENGLISH_STOP_WORDS] or extra)[:18 - len(wall_words)]
+    while 0 < len(wall_words) < 6:  # the wall repeats a handful of words, so a tiny list still fills it
+        wall_words = wall_words + wall_words
 
     # ---------- Build the response ----------
     rows = []
     for i, r in enumerate(reviews):
         rows.append({
             "text": r["text"],
-            "clean": cleaned[i],
             "label": pred.label[i],
             "confidence": float(pred.confidence[i]),
             "probs": {l: float(pred[l][i]) for l in LABELS},
-            "stars": r["stars"],
-            "star_label": nlp.stars_to_label(r["stars"]),
-            "topic": topics["dominant_topic"][i],
         })
 
     n = len(rows)
     counts = {l: int((pred.label == l).sum()) for l in LABELS}
     pct = {l: round(100 * counts[l] / n, 1) for l in LABELS}
 
-    # If the page shows star ratings, check the model against them
-    rated = [r for r in rows if r["star_label"]]
-    rating_check = None
-    if len(rated) >= 3:
-        agree = sum(r["label"] == r["star_label"] for r in rated)
-        opposite = sum({r["label"], r["star_label"]} == {"Positive", "Negative"} for r in rated)
-        rating_check = {
-            "n_rated": len(rated),
-            "agreement_pct": round(100 * agree / len(rated), 1),
-            "opposite_pct": round(100 * opposite / len(rated), 1),
-            "avg_stars": round(float(np.mean([r["stars"] for r in rated])), 2),
-            "star_counts": {l: sum(r["star_label"] == l for r in rated) for l in LABELS},
-        }
-
     def top(label, k=3):
         return [r["text"] for r in sorted(rows, key=lambda r: -r["probs"][label])[:k]]
-
-    topic_sentiment = []
-    for t in topics["topics"]:
-        members = [r for r in rows if r["topic"] == t["topic"]]
-        topic_sentiment.append({"topic": t["topic"], "size": len(members),
-                                **{l: sum(r["label"] == l for r in members) for l in LABELS}})
-
-    raw_words = sum(len(t.split()) for t in texts)
-    clean_words = sum(len(c.split()) for c in cleaned)
 
     return {
         "source": {
@@ -203,23 +190,8 @@ def analyze(req: AnalyzeRequest):
             "avg_confidence": round(float(pred.confidence.mean()), 3),
             "most_positive": top("Positive"),
             "most_negative": top("Negative"),
-            "rating_check": rating_check,
         },
-        "cleaning": {
-            "raw_words": raw_words,
-            "clean_words": clean_words,
-            "removed_pct": round(100 * (1 - clean_words / max(raw_words, 1)), 1),
-            "examples": [{"before": texts[i], "after": cleaned[i]} for i in range(min(5, n))],
-            "top_words": nlp.word_frequencies(cleaned, 20).to_dict(orient="records"),
-        },
-        "topics": {
-            "method": topics["method"],
-            "n_topics": topics["n_topics"],
-            "dtm_shape": list(topics["dtm_shape"]),
-            "perplexity": round(float(topics["perplexity"]), 1) if topics["perplexity"] is not None else None,
-            "topics": topics["topics"],
-            "topic_sentiment": topic_sentiment,
-        },
+        "words": wall_words,
         "reviews": rows,
     }
 

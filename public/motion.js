@@ -207,23 +207,6 @@
   // ---------------- shader pieces ----------------
   const D = window.Dither;
 
-  // the page background: still, dithered contour lines like a topographic map. Moving the
-  // cursor bends only the lines near it; nothing is drawn while the pointer rests.
-  // (phones get none: with no cursor it would only be static squares)
-  const grainFx = finePointer && D && D.create($("#grain"), {
-    palette: PALETTES.grain, cell: 3, scale: 0.9, lowres: true, fps: 30, lensR: 130,
-    still: true, spot: "contour", moveOnly: true, bg: "#FFFFFF", pointer: html,
-  });
-  if (!grainFx) $("#grain").remove();
-
-  // Method's dark page: a faint scatter of dark dither, and the cursor brings out more of it
-  const methodBg = $("#method-bg");
-  const methodFx = D && D.create(methodBg, {
-    palette: PALETTES.night, cell: 4, scale: 0.8, lowres: true, fps: 30, lensR: 200,
-    still: true, spot: "contour", moveOnly: true, bg: "#141615", pointer: $("#method"),
-  });
-  if (!methodFx) methodBg.remove();
-
   // the light sheets: a different dither per page, all still until the cursor moves.
   // Feeling: contour lines. Cleaning: long swept strands. Topics: clusters of scatter.
   const sheets = [];
@@ -236,9 +219,6 @@
     fx && sheets.push(fx);
     return fx;
   };
-  sheet("#feeling-bg", { palette: PALETTES.feeling, cell: 3, scale: 0.9, spot: "contour", bg: "#E6E9E6" });
-  sheet("#cleaning-bg", { palette: PALETTES.cleaning, cell: 3, scale: 1.1, spot: "streaks", bg: "#F3F4F1" });
-  sheet("#topics-bg", { palette: PALETTES.topics, cell: 5, scale: 1.3, spot: true, base: 0.3, reveal: 0, bg: "#E6E9E6" });
 
   // the hero lens: the field sharpens under the pointer, the asterisk sits in the middle
   const specimen = $("#specimen");
@@ -248,21 +228,6 @@
   });
   if (!specimenFx) specimen.classList.add("is-fallback");
 
-  const wordmark = $("#wordmark");
-  const wordmarkFx = D && D.create($("#wordmark-canvas"), {
-    mode: "halftone", palette: PALETTES.halftone, cell: Math.max(3.5, Math.min(9, innerWidth / 160)), lensR: 220, pointer: wordmark,
-    mask(ctx, w, h) {
-      ctx.font = `200 100px "Host Grotesk", system-ui, sans-serif`;
-      const k = (w * 0.97) / ctx.measureText("textlens").width;
-      const size = Math.min(100 * k, h * 1.2);
-      ctx.font = `200 ${size}px "Host Grotesk", system-ui, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "alphabetic";
-      ctx.fillText("textlens", w / 2, h - size * 0.08);
-    },
-  });
-  if (!wordmarkFx) wordmark.classList.add("is-fallback");
-  else document.fonts.load('200 100px "Host Grotesk"').then(() => wordmarkFx.redraw()).catch(() => {});
 
   let capsuleFx = null;
   function setMood(overall) {
@@ -288,13 +253,13 @@
 
   // ---------------- the hero ticket: one review at a time ----------------
   const EXAMPLES = [
-    { no: 214,  text: "Battery lasts all day and the screen is gorgeous.", clean: "battery last day screen gorgeous", label: "Positive", probs: [0.86, 0.09, 0.05] },
-    { no: 1087, text: "It's okay for the price, nothing special.", clean: "okay price nothing special", label: "Neutral", probs: [0.24, 0.55, 0.21] },
-    { no: 3302, text: "Crashes every time I open it after the update.", clean: "crash every time open update", label: "Negative", probs: [0.04, 0.08, 0.88] },
-    { no: 4810, text: "Love the new design, but way too many ads now.", clean: "love new design way many ad", label: "Neutral", probs: [0.31, 0.46, 0.23] },
+    { no: 214,  text: "Battery lasts all day and the screen is gorgeous.", label: "Positive", probs: [0.86, 0.09, 0.05] },
+    { no: 1087, text: "It's okay for the price, nothing special.", label: "Neutral", probs: [0.24, 0.55, 0.21] },
+    { no: 3302, text: "Crashes every time I open it after the update.", label: "Negative", probs: [0.04, 0.08, 0.88] },
+    { no: 4810, text: "Love the new design, but way too many ads now.", label: "Neutral", probs: [0.31, 0.46, 0.23] },
   ];
   const demo = $("#demo");
-  const textEl = $("#demo-text"), cleanEl = $("#demo-clean"), labelEl = $("#demo-label"), noEl = $("#demo-no");
+  const textEl = $("#demo-text"), labelEl = $("#demo-label"), noEl = $("#demo-no");
   const stamp = $("#demo-stamp"), confEl = $("#demo-conf");
   const probSpans = $$("#demo-prob span"), steps = $$(".demo-steps li");
   let k = 0, timers = [], demoVisible = false, playing = false;
@@ -303,12 +268,6 @@
   function fill(ex) {
     noEl.textContent = "review #" + String(ex.no).padStart(4, "0");
     textEl.textContent = ex.text;
-    cleanEl.replaceChildren(...ex.clean.split(" ").flatMap((w, i) => {
-      const s = document.createElement("span");
-      s.textContent = w;
-      s.style.setProperty("--i", i);
-      return [s, " "];
-    }));
     stamp.dataset.label = ex.label;
     labelEl.textContent = ex.label;
     confEl.textContent = `${Math.round(Math.max(...ex.probs) * 100)}%`;
@@ -318,21 +277,20 @@
     if (playing || !demoVisible || document.hidden) return;
     playing = true;
     const ex = EXAMPLES[k];
-    demo.classList.remove("is-clean", "is-label");
+    demo.classList.remove("is-label");
     demo.classList.add("is-swap");
     showProbs(ex, false);
     setStep(0);
     at(420, () => { fill(ex); demo.classList.remove("is-swap"); });
-    at(1400, () => { demo.classList.add("is-clean"); setStep(1); });
-    at(2600, () => { demo.classList.add("is-label"); setStep(2); showProbs(ex, true); });
-    at(6200, () => { playing = false; k = (k + 1) % EXAMPLES.length; play(); });
+    at(1400, () => { demo.classList.add("is-label"); setStep(1); showProbs(ex, true); });
+    at(5400, () => { playing = false; k = (k + 1) % EXAMPLES.length; play(); });
   }
   function stopDemo() { timers.forEach(clearTimeout); timers = []; playing = false; }
   fill(EXAMPLES[0]);
   if (reduce) {
-    demo.classList.add("is-clean", "is-label");
+    demo.classList.add("is-label");
     showProbs(EXAMPLES[0], true);
-    setStep(2);
+    setStep(1);
   }
 
   // ---------------- cursor: a dot that snaps onto buttons and fills them ----------------
@@ -409,61 +367,6 @@
     });
   }
 
-  // ---------------- the portal: scrolling zooms through the "o" of "look closer." ----------------
-  function initPortal() {
-    const portal = $("#portal");
-    if (!portal) return;
-    if (!G || !ST || reduce) { portal.remove(); return; }
-    const pin = $(".portal-pin", portal), hole = $(".portal-hole", portal), title = $("#portal-title");
-    const o = $("#portal-o"), foot = $(".portal-foot", portal), bar = $("#portal-bar"), canvas = $("#portal-canvas");
-    const fx = D && D.create(canvas, { palette: PALETTES.portal, cell: 9, scale: 1.3, maxDpr: 1, lensR: 1, star: true, starScale: 0.03 });
-    if (!fx) portal.classList.add("is-fallback");
-    const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-
-    // where the "o" sits, measured without the zoom applied
-    let cx = 0, cy = 0, r0 = 40, sMax = 40, last = 0;
-    function measure() {
-      const keep = title.style.transform;
-      title.style.transform = "none";
-      const pr = pin.getBoundingClientRect(), or = o.getBoundingClientRect(), tr = title.getBoundingClientRect();
-      title.style.transform = keep;
-      cx = or.left - pr.left + or.width / 2;
-      cy = or.top - pr.top + or.height / 2;
-      r0 = or.width / 2;
-      title.style.transformOrigin = `${(cx - (tr.left - pr.left)).toFixed(1)}px ${(cy - (tr.top - pr.top)).toFixed(1)}px`;
-      const far = Math.hypot(Math.max(cx, pr.width - cx), Math.max(cy, pr.height - cy));
-      sMax = far / r0 + 1;
-      paint(last);
-    }
-    function paint(p) {
-      last = p;
-      const e = Math.pow(smooth(0.04, 0.92, p), 2.4);       // slow at first, then it swallows the screen
-      const s = 1 + (sMax - 1) * e;
-      const r = r0 * s;
-      title.style.transform = `scale(${s.toFixed(4)})`;
-      hole.style.clipPath = `circle(${r.toFixed(1)}px at ${cx.toFixed(1)}px ${cy.toFixed(1)}px)`;
-      foot.style.opacity = (1 - smooth(0.02, 0.2, p)).toFixed(3);
-      hole.style.setProperty("--fade", smooth(0.45, 0.95, p).toFixed(3));   // melt into the dark page
-      bar.style.transform = `scaleX(${p.toFixed(3)})`;
-      if (fx) {
-        const side = Math.min(pin.clientWidth, pin.clientHeight);
-        // the ✳ inside the o grows with the zoom, then spins away as the page opens up
-        const star = (0.62 * r0 * Math.min(s, 3)) / side * (1 - smooth(0.3, 0.62, p));
-        fx.set({
-          starPos: [cx / pin.clientWidth, 1 - cy / pin.clientHeight],
-          starScale: Math.max(0.0001, star),
-          speed: 1 + 5 * smooth(0, 0.5, p),
-        });
-      }
-    }
-    ST.create({
-      trigger: portal, start: "top top", end: "+=150%", pin: true, scrub: true,
-      onUpdate: (st) => paint(st.progress), onRefresh: measure,
-    });
-    measure();
-    document.fonts.ready.then(measure);
-  }
-
   // ---------------- scroll-linked pieces ----------------
   function initScroll() {
     if (!G || !ST || reduce) return;
@@ -473,10 +376,6 @@
         scrollTrigger: { trigger: el, start: "top bottom", end: "bottom top", scrub: true },
       })
     );
-    G.fromTo(wordmark, { yPercent: 45 }, {
-      yPercent: 0, ease: "none",
-      scrollTrigger: { trigger: ".footer", start: "top bottom", end: "bottom bottom", scrub: true },
-    });
     G.to(".capsule", {
       rotate: -8, ease: "none",
       scrollTrigger: { trigger: "#feeling", start: "top bottom", end: "bottom top", scrub: true },
@@ -493,9 +392,9 @@
   // ---------------- the loader ----------------
   function runLoader() {
     const loader = $("#loader");
-    if (!html.classList.contains("is-loading") || !G || !D) {
+    if (!loader || !html.classList.contains("is-loading") || !G || !D) {
       html.classList.remove("is-loading");
-      loader.remove();
+      loader && loader.remove();
       return Promise.resolve();
     }
     lenis && lenis.stop();
@@ -530,7 +429,6 @@
   initCursor();
   runLoader().then(() => {
     $$(".rise").forEach((el) => riseObserver.observe(el));
-    initPortal();
     initScroll();
     if (!reduce) {
       new IntersectionObserver(([en]) => {
