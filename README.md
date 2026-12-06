@@ -1,12 +1,8 @@
 <h1 align="center">textlens</h1>
 
 <p align="center">
-  <b>What are users saying about an app? Paste a Google Play or App Store link and find out.</b><br>
-  Review scraping and LSA sentiment classification: positive, neutral or negative.
-</p>
-
-<p align="center">
-  <a href="https://textlens-one.vercel.app"><img src="docs/hero.png" alt="textlens home page: a glass lens drifting over a wall of review words such as love, crash, okay, update" width="100%"></a>
+  <b>What are users saying about an app? Type its name or paste a Play Store or App Store link and find out.</b><br>
+  Review scraping and LSA sentiment classification: every review is positive, neutral or negative.
 </p>
 
 <p align="center">
@@ -21,48 +17,36 @@
 
 ## What it does
 
-Paste a **Google Play app link** (or just its package name, like `com.whatsapp`), an **Apple App Store
-link** (like `https://apps.apple.com/in/app/whatsapp-messenger/id310633997`), or your own reviews, one per
+**Type an app's name** (a list of matching Google Play and App Store apps appears: pick yours), or paste a
+**Google Play link** (or just its package name, like `com.whatsapp`), an **Apple App Store link**
+(like `https://apps.apple.com/in/app/whatsapp-messenger/id310633997`), or your own reviews, even a single
 line. textlens then:
 
 1. **Fetches** up to 200 reviews
 2. **Classifies** every review as **positive, neutral or negative** with an **LSA** model
    (TF-IDF → Truncated SVD → Logistic Regression), trained on 80,945 star-rated Google Play reviews
-3. **Shows only the result**: the overall verdict, the positive / neutral / negative split, the happiest and
-   unhappiest reviews, and every review with its label. The preprocessing (cleaning, stopwords, lemmatizing)
-   runs in the backend and is not shown.
+3. **Shows only the result**, nothing about the machinery. The preprocessing (cleaning, stopwords,
+   lemmatizing) runs in the backend and is not shown.
 
-<p align="center">
-  <img src="docs/home.png" alt="The form: paste a link, pick a sample app (WhatsApp, Swiggy, Duolingo, Spotify iOS), then Read the reviews. Beside it a dithered lens with an asterisk." width="100%">
-</p>
-<p align="center"><sub>Paste a link or pick a sample app, and read the reviews.</sub></p>
+## The results page
 
-## The results
+- **The verdict:** the biggest label and its share ("57% of 200 reviews are negative"), a one-word verdict
+  such as *leaning negative*, a pixel face and a coloured capsule that follow the result (green smile,
+  grey face, orange frown).
+- **The split:** a dithered bar and the counts for positive, neutral and negative, plus how sure the model
+  is on average.
+- **Every review, labelled:** each review with its label, confidence and the three class probabilities.
+  Filter by label, expand long reviews, and download everything as CSV.
 
-Below: Khan Academy on Google Play, 200 reviews.
-
-<p align="center">
-  <img src="docs/feeling.png" alt="How it feels: 72% of 200 reviews are positive. Counts for each label, the model's average confidence, the reviewers' average stars, a green pixel smiley and a green capsule reading mostly positive." width="100%">
-</p>
-<p align="center"><sub><b>How it feels.</b> The biggest label, its share, and a verdict. The face and colours follow the result: a green smile for positive, a grey face for neutral, an orange frown for negative.</sub></p>
-
-<p align="center">
-  <img src="docs/bars.png" alt="Three stacked bars drawn as pixel dither: the classifier's split, the reviewers' own star ratings, and the model on the same reviews, with the agreement rate." width="49%">
-  <img src="docs/reviews.png" alt="Every review with its label, confidence and the three class probabilities, plus a show 6 more button." width="49%">
-</p>
-<p align="center"><sub><b>Left:</b> the classifier's split, checked against the reviewers' own stars. <b>Right:</b> every review with its label and probabilities. Long lists show a few rows, then unfold more.</sub></p>
-
-<p align="center">
-  <img src="docs/mobile.png" alt="The site on a phone: the home page, the feeling section." width="100%">
-</p>
-<p align="center"><sub>It works on phones too.</sub></p>
+The page is plain HTML, CSS and JavaScript: a big *textlens* title, one search box, and a glass footer
+whose word wall shows the most-used words of the app you just analysed.
 
 | Part | Details |
 |---|---|
 | **Sentiment model** | TF-IDF (1–2 grams, 15,000 terms) → LSA (400 dimensions) → Logistic Regression, 3 classes |
 | **Accuracy** | 62.1% on an even test set from 10 unseen apps (guessing: 33%), 80.8% on their real mix of reviews |
 | **Backend** | Python, FastAPI, scikit-learn, NLTK (WordNet), google-play-scraper, Apple's iTunes lookup and review pages |
-| **Frontend** | Plain HTML, CSS and JavaScript. 2D-canvas pixel art for the face and the dithered split bar |
+| **Frontend** | Plain HTML, CSS and JavaScript. A WebGL glass lens over a word wall (footer), 2D-canvas pixel art for the face and the dithered split bar, GSAP and Lenis for scrolling |
 | **Hosting** | Vercel |
 
 ### Why app stores and not Amazon?
@@ -77,18 +61,20 @@ Other links still go through a general review scraper, which works for sites tha
 
 ```
 textlens/
-├── app.py              FastAPI backend: /api/analyze, /api/model, serves the site
-├── nlp_pipeline.py     All the NLP: get reviews, clean (backend only), LSA classifier
+├── app.py              FastAPI backend: /api/analyze, /api/search, /api/model, serves the site
+├── nlp_pipeline.py     All the NLP: find apps, get reviews, clean (backend only), LSA classifier
 ├── train_model.py      Downloads the training reviews, trains the model, saves it
 ├── model/
 │   └── sentiment_lsa.joblib   the trained model (+ its test metrics)
 ├── nltk_data/          WordNet, for lemmatizing and the English-language check
-├── docs/               Screenshots for this README
 ├── public/             The website
 │   ├── index.html
 │   ├── styles.css
-│   ├── app.js          calls the API and draws the results
-│   └── pixelart.js     dithered pixel pictures and the dithered split bar
+│   ├── app.js          search box, suggestions, calls the API, draws the results
+│   ├── glass.js        the WebGL glass lens over the footer's word wall
+│   ├── dither.js       WebGL dither shader (the glow capsule, the glass lens)
+│   ├── pixelart.js     dithered pixel face and the dithered split bar
+│   └── motion.js       smooth scrolling, custom cursor, count-ups, moods
 ├── requirements.txt
 └── .vercelignore
 ```
@@ -103,7 +89,7 @@ pip install -r requirements.txt
 uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000 and click one of the sample apps, or paste a link such as
+Open http://127.0.0.1:8000, type an app name and pick it from the list, click one of the sample apps, or paste a link such as
 `https://play.google.com/store/apps/details?id=com.whatsapp` (or just `com.whatsapp`), or an App Store
 link such as `https://apps.apple.com/in/app/spotify-music-and-podcasts/id324684580`.
 
@@ -126,12 +112,16 @@ python3 train_model.py
 
 ## How it works
 
-### 1. Getting the reviews
+### 1. Finding the app and getting the reviews
+- **Search by name** (`search_apps`, `GET /api/search`): the name goes to Google Play's search (via
+  `google-play-scraper`) and to Apple's public iTunes **search**, both in parallel; up to four apps from each
+  store come back with icon, name and developer. If one store fails, the other's results still show.
+  Choosing one fills in its link and runs the analysis.
 - **Google Play** (`play_reviews`): the link's `id=` part is the app's package name (`com.whatsapp`). The
   `google-play-scraper` library asks Google Play for the app's details (name, rating) and its **200 most
   relevant English reviews**, each with the reviewer's **1–5 stars**. "Most relevant" reviews are longer
   (about 65 words on average) than the newest ones (about 6 words, mostly "good app"), so they give the
-  model and the topics more to work with.
+  model more to work with.
 - **App Store** (`appstore_reviews`): the `id` number and the country from the link go to Apple's public
   iTunes **lookup** (name, rating) and its **customer-reviews feed** (most helpful first, up to 200).
   Since late 2026 that feed returns few or no reviews for most apps, so when it gives fewer than 100,
@@ -140,17 +130,18 @@ python3 train_model.py
   about 120–160 reviews. Each review's headline is kept in front of its text, because the headline is
   part of the opinion ("Worst update ever").
 - **Whatever is there gets analysed:** an app with only a handful of reviews still gets a result, with a
-  note to read it loosely.
+  note to read it loosely. Pasted text works from a single line: one line is one review (a long paragraph of
+  40+ words is split into sentences).
 - Reviews not written in English are skipped: a review counts as English when it uses Latin letters
   and at least 60% of its words are in the WordNet dictionary.
 
-### 2. Cleaning (`clean_text`)
+### 2. Cleaning (`clean_text`, backend only)
 | Step | Example |
 |---|---|
 | Lowercase | `Great Phone` → `great phone` |
 | Expand negations | `wasn't` → `was not` |
 | Remove URLs, e-mails, numbers, punctuation, emoji | `5 stars!!! ⭐` → `stars` |
-| Remove stopwords, **keep negations** (topics and word counts only) | `this is not good` → `not good` |
+| Remove stopwords, **keep negations** (word counts only) | `this is not good` → `not good` |
 | Lemmatize (WordNet) | `batteries` → `battery` |
 
 The sentiment model keeps the stopwords: words like "but", "only" and "too" are exactly what makes a
@@ -171,26 +162,20 @@ review neutral ("good but the battery is weak").
 - **Tested on 10 apps the model never saw** (WhatsApp, Instagram, Swiggy, Duolingo, Flipkart...):
   - **62.1% accuracy** on an even set of 3,795 reviews (the same number of each class; random
     guessing gets 33%). Most mistakes are one step away (neutral vs positive or negative).
-  - **80.8% accuracy** on the real mix of 14,993 reviews from those apps, which is what the
-    "checked against the real stars" figure on the site measures.
+  - **80.8% accuracy** on the real mix of 14,993 reviews from those apps, which is what real traffic looks like.
 - Before this, the model was trained on Amazon product reviews. On the same even app-review test it
   got 58.6% and swapped positive and negative 8.5% of the time: training on the same kind of text helps.
 
 **The verdict** is "mostly positive/negative" at 60% or more, "mostly neutral" when at least half the
 reviews are neutral, "leaning positive/negative" when one side is 15 points ahead, and "mixed" otherwise.
 
-### 4. Topic modelling with LDA
-- **LDA (Latent Dirichlet Allocation)** treats every review as a mixture of a few hidden topics, and
-  every topic as a probability distribution over words. It works on plain **word counts** (a
-  review × word matrix), learns the topics over 30 passes, and reports **perplexity** (lower means the
-  topics fit the reviews better). The seed is fixed, so the same reviews always give the same topics.
-- Each topic is shown by its **8 strongest words**, sized by weight. Each review is assigned to the
-  topic with the biggest share in it, so every topic gets its own positive / neutral / negative split.
-- Words found in more than half the reviews (usually the app's own name) are left out, so the topics
-  show what differs (login vs ads vs lessons). With 40 or more reviews, words used only once are left
-  out too, and negations ("not") are removed because they carry feeling, not subject.
-- You choose 2–10 topics, but textlens uses at most about **one topic per three reviews**, so a
-  9-review app gets 3 topics and a 1-review app gets 1.
+### 4. What the page shows
+The classifier's output is all the page shows. LDA topic modelling, the cleaning statistics and the
+comparison with the reviewers' own stars still exist in `nlp_pipeline.py` (`topic_model`,
+`stars_to_label`) but the site no longer displays or computes them, so the page stays about sentiment.
+
+**The glass word wall** in the footer shows the app's most-used words. They come from the cleaned
+reviews (`word_frequencies`); for very short pastes the words as typed are used instead.
 
 ## API
 
@@ -204,7 +189,7 @@ Send `"text": "review one\nreview two\n..."` instead of `url` to classify pasted
 
 `GET /api/search?q=whatsapp` finds apps by name on Google Play and the App Store (used by the search box).
 
-`GET /api/model` returns the classifier's test metrics and confusion matrix.
+`GET /api/model` returns the classifier's test metrics and confusion matrix (not shown on the page).
 
 ## Deploy to Vercel
 
@@ -218,7 +203,7 @@ Notes:
 - `scikit-learn==1.6.1` and `numpy==1.26.4` are pinned to the versions used to train the model.
 - The first request after the site has been idle takes a few extra seconds while the server starts
   and loads the model.
-- The site's files are sent with `Cache-Control: no-cache` and versioned (`app.js?v=30`), so a new
+- The site's files are sent with `Cache-Control: no-cache` and versioned (for example `app.js?v=56`), so a new
   deploy shows up on the next page load.
 
 ## Limitations
