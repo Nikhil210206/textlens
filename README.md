@@ -2,15 +2,29 @@
 
 <p align="center">
   <b>What are users saying about an app? Type its name or paste a Play Store or App Store link and find out.</b><br>
-  Review scraping and LSA sentiment classification: every review is positive, neutral or negative.
+  textlens reads up to 200 reviews and labels each one positive, neutral or negative with an LSA model.
+</p>
+
+<p align="center">
+  <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white">
+  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
+  <img alt="scikit-learn" src="https://img.shields.io/badge/scikit--learn-F7931E?logo=scikitlearn&logoColor=white">
+  <img alt="NLTK" src="https://img.shields.io/badge/NLTK-WordNet-154f5b">
+  <img alt="Deployed on Vercel" src="https://img.shields.io/badge/deployed%20on-Vercel-000?logo=vercel&logoColor=white">
 </p>
 
 <p align="center">
   <a href="https://textlens-one.vercel.app"><b>Open the live site</b></a>
   &nbsp;·&nbsp;
+  <a href="#screenshots">Screenshots</a>
+  &nbsp;·&nbsp;
   <a href="#how-it-works">How it works</a>
   &nbsp;·&nbsp;
   <a href="#run-it-locally">Run it locally</a>
+</p>
+
+<p align="center">
+  <a href="https://textlens-one.vercel.app"><img src="docs/home.png" alt="textlens home page: a big textlens title, the question 'what are users saying?', a search box and sample apps" width="900"></a>
 </p>
 
 > **Samsung Innovation Campus (SIC): Chapter 7, NLP and Text Mining. Mini project.**
@@ -28,18 +42,55 @@ line. textlens then:
 3. **Shows only the result**, nothing about the machinery. The preprocessing (cleaning, stopwords,
    lemmatizing) runs in the backend and is not shown.
 
-## The results page
+## Screenshots
 
-- **The verdict:** the biggest label and its share ("57% of 200 reviews are negative"), a one-word verdict
-  such as *leaning negative*, a pixel face and a coloured capsule that follow the result (green smile,
-  grey face, orange frown).
-- **The split:** a dithered bar and the counts for positive, neutral and negative, plus how sure the model
-  is on average.
-- **Every review, labelled:** each review with its label, confidence and the three class probabilities.
-  Filter by label, expand long reviews, and download everything as CSV.
+### 1. Find the app
+Start typing and matching apps from **both stores** show up, with icon, name and developer. Pick one, or
+paste a link, or switch to **Paste reviews** and drop in your own text.
 
-The page is plain HTML, CSS and JavaScript: a big *textlens* title, one search box, and a glass footer
-whose word wall shows the most-used words of the app you just analysed.
+<p align="center">
+  <img src="docs/search.png" alt="Typing 'spotify' shows matching Play Store apps with icons and a Read reviews action" width="900">
+</p>
+
+### 2. How it feels
+The biggest label and its share, a one-word verdict (*mostly positive*, *leaning negative*, *mixed*...),
+the counts for each label and how sure the model is on average. The pixel face and the dithered capsule
+change colour and mood with the result: green smile, grey face, orange frown. Here, Duolingo on the App Store comes out *mostly positive*.
+
+<p align="center">
+  <img src="docs/results.png" alt="Results for Duolingo on the App Store: 69% of 200 reviews are positive, verdict 'mostly positive', with a green pixel smile" width="900">
+</p>
+
+### 3. The split
+One dithered bar for positive, neutral and negative, with the exact counts underneath.
+
+<p align="center">
+  <img src="docs/split.png" alt="Dithered bar split into Positive 69%, Neutral 24%, Negative 8%, above the review list" width="900">
+</p>
+
+### 4. Every review, labelled
+Each review with its label, confidence and all three class probabilities. Filter by label, expand long
+reviews, and **download everything as CSV**. This one is filtered to the positive reviews.
+
+<p align="center">
+  <img src="docs/reviews.png" alt="Positive reviews of Duolingo, each with a label pill such as 'Positive · 88% sure' and a three-colour probability bar" width="900">
+</p>
+
+### 5. The word wall
+The glass footer shows the most-used words of the app you just analysed, seen through a WebGL lens.
+
+<p align="center">
+  <img src="docs/footer.png" alt="Glass footer with 'Got another app in mind?' and a wall of the app's most-used words: duolingo, language, learning, lesson, good" width="900">
+</p>
+
+### On a phone
+The whole page works on small screens: the verdict stacks into one column and the capsule turns sideways.
+
+<p align="center">
+  <img src="docs/mobile.png" alt="Three phone screenshots: the home page, the mostly-positive verdict for Duolingo, and the positive reviews" width="760">
+</p>
+
+## Tech at a glance
 
 | Part | Details |
 |---|---|
@@ -75,6 +126,7 @@ textlens/
 │   ├── dither.js       WebGL dither shader (the glow capsule, the glass lens)
 │   ├── pixelart.js     dithered pixel face and the dithered split bar
 │   └── motion.js       smooth scrolling, custom cursor, count-ups, moods
+├── docs/               README screenshots
 ├── requirements.txt
 └── .vercelignore
 ```
