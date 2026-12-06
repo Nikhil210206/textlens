@@ -91,6 +91,14 @@
       if (lines < 0.07) shade = 0;
       return [d, shade];
     },
+    talk(x, y) {                              // the textlens mark: a speech bubble with a smile
+      const d = Math.min(sdBox(x, y + 0.14, 0.92, 0.66, 0.34), sdSeg(x, y, -0.42, 0.5, -0.7, 0.92) - 0.15);
+      let shade = lit(x, y, 0.62);
+      const eye = Math.min(len(x + 0.32, y + 0.36), len(x - 0.32, y + 0.36)) - 0.13;
+      if (eye < 0) shade = 0;
+      if (Math.abs(len(x, y + 0.3) - 0.48) < 0.09 && y > -0.02) shade = 0;
+      return [d, shade];
+    },
     star(x, y) {
       const d = sdStar5(x * 1.05, -y * 1.05 + 0.06, 0.95, 0.45);
       return [d, lit(x, y, 0.62) - smooth(-0.3, 0, d) * 0.2];

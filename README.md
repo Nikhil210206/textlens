@@ -1,3 +1,5 @@
+<p align="center"><img src="public/favicon.svg" alt="textlens logo: an orange pixel speech bubble with a smile" width="88"></p>
+
 <h1 align="center">textlens</h1>
 
 <p align="center">
@@ -24,7 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="https://textlens-one.vercel.app"><img src="docs/home.png" alt="textlens home page: a big textlens title, the question 'what are users saying?', a search box and sample apps" width="900"></a>
+  <a href="https://textlens-one.vercel.app"><img src="docs/home.png" alt="textlens home page: the pixel speech-bubble logo beside the textlens name, the question 'what are users saying?', a search box and sample apps" width="900"></a>
 </p>
 
 > **Samsung Innovation Campus (SIC): Chapter 7, NLP and Text Mining. Mini project.**
@@ -90,6 +92,11 @@ The whole page works on small screens: the verdict stacks into one column and th
   <img src="docs/mobile.png" alt="Three phone screenshots: the home page, the mostly-positive verdict for Duolingo, and the positive reviews" width="760">
 </p>
 
+### The logo
+An orange pixel speech bubble with a smile: people talking about an app, read by textlens. It is drawn by
+the same dithered pixel renderer as the faces and the split bar (the `talk` shape in `pixelart.js`), so it
+stirs when you hover over it. The favicon files in `public/` are flat, crisp pixel versions of the same shape.
+
 ## Tech at a glance
 
 | Part | Details |
@@ -97,7 +104,7 @@ The whole page works on small screens: the verdict stacks into one column and th
 | **Sentiment model** | TF-IDF (1–2 grams, 15,000 terms) → LSA (400 dimensions) → Logistic Regression, 3 classes |
 | **Accuracy** | 62.1% on an even test set from 10 unseen apps (guessing: 33%), 80.8% on their real mix of reviews |
 | **Backend** | Python, FastAPI, scikit-learn, NLTK (WordNet), google-play-scraper, Apple's iTunes lookup and review pages |
-| **Frontend** | Plain HTML, CSS and JavaScript. A WebGL glass lens over a word wall (footer), 2D-canvas pixel art for the face and the dithered split bar, GSAP and Lenis for scrolling |
+| **Frontend** | Plain HTML, CSS and JavaScript. A WebGL glass lens over a word wall (footer), 2D-canvas pixel art for the logo, the face and the dithered split bar, GSAP and Lenis for scrolling |
 | **Hosting** | Vercel |
 
 ### Why app stores and not Amazon?
@@ -112,7 +119,7 @@ Other links still go through a general review scraper, which works for sites tha
 
 ```
 textlens/
-├── app.py              FastAPI backend: /api/analyze, /api/search, /api/model, serves the site
+├── app.py              FastAPI backend: /api/analyze, /api/search, /api/model, /api/health, serves the site
 ├── nlp_pipeline.py     All the NLP: find apps, get reviews, clean (backend only), LSA classifier
 ├── train_model.py      Downloads the training reviews, trains the model, saves it
 ├── model/
@@ -124,8 +131,9 @@ textlens/
 │   ├── app.js          search box, suggestions, calls the API, draws the results
 │   ├── glass.js        the WebGL glass lens over the footer's word wall
 │   ├── dither.js       WebGL dither shader (the glow capsule, the glass lens)
-│   ├── pixelart.js     dithered pixel face and the dithered split bar
-│   └── motion.js       smooth scrolling, custom cursor, count-ups, moods
+│   ├── pixelart.js     dithered pixel art: the logo, the faces and the split bar
+│   ├── motion.js       smooth scrolling, custom cursor, count-ups, moods
+│   └── favicon.svg     the logo (also favicon.ico, apple-touch-icon.png, icon-512.png)
 ├── docs/               README screenshots
 ├── requirements.txt
 └── .vercelignore
@@ -141,7 +149,8 @@ pip install -r requirements.txt
 uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000, type an app name and pick it from the list, click one of the sample apps, or paste a link such as
+Open http://127.0.0.1:8000, type an app name and pick it from the list, click one of the sample apps
+(WhatsApp, Swiggy, Duolingo or Spotify on iOS), or paste a link such as
 `https://play.google.com/store/apps/details?id=com.whatsapp` (or just `com.whatsapp`), or an App Store
 link such as `https://apps.apple.com/in/app/spotify-music-and-podcasts/id324684580`.
 
@@ -215,6 +224,16 @@ review neutral ("good but the battery is weak").
   - **62.1% accuracy** on an even set of 3,795 reviews (the same number of each class; random
     guessing gets 33%). Most mistakes are one step away (neutral vs positive or negative).
   - **80.8% accuracy** on the real mix of 14,993 reviews from those apps, which is what real traffic looks like.
+- Per class, on the even test set:
+
+  | Class | Precision | Recall | F1 |
+  |---|---|---|---|
+  | Positive | 0.71 | 0.71 | 0.71 |
+  | Neutral | 0.60 | 0.24 | 0.35 |
+  | Negative | 0.57 | 0.91 | 0.70 |
+
+  When it says neutral it is usually right, but it finds only a quarter of the neutral reviews; most of
+  the rest are called negative.
 - Before this, the model was trained on Amazon product reviews. On the same even app-review test it
   got 58.6% and swapped positive and negative 8.5% of the time: training on the same kind of text helps.
 
@@ -243,6 +262,8 @@ Send `"text": "review one\nreview two\n..."` instead of `url` to classify pasted
 
 `GET /api/model` returns the classifier's test metrics and confusion matrix (not shown on the page).
 
+`GET /api/health` returns `{"status": "ok"}`, for uptime checks.
+
 ## Deploy to Vercel
 
 Vercel runs FastAPI apps as Python functions with zero configuration: it finds `app.py` and
@@ -256,7 +277,8 @@ Notes:
 - The first request after the site has been idle takes a few extra seconds while the server starts
   and loads the model.
 - The site's files are sent with `Cache-Control: no-cache` and versioned (for example `app.js?v=56`), so a new
-  deploy shows up on the next page load.
+  deploy shows up on the next page load. When you change a CSS or JS file, bump its `?v=` number in
+  `index.html`.
 
 ## Limitations
 - The model reads words, not meaning: sarcasm ("great, another update that breaks login") fools it,

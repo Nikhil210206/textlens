@@ -877,25 +877,6 @@ html.lenis, html.lenis body { height: auto; }
   font-size: clamp(72px, 17vw, 236px); font-weight: 200; line-height: .9; letter-spacing: -0.07em;
   color: var(--ink); user-select: none;
 }
-.g-text { display: inline-block; }
-.g-lens {
-  position: relative; display: inline-block; margin-left: .04em; padding: 0 .12em .08em;
-  border-radius: 999px; font-weight: 400;
-  background: linear-gradient(135deg, rgba(255,255,255,.75), rgba(255,255,255,.25));
-  border: 1px solid rgba(255,255,255,.9);
-  box-shadow: 0 .06em .5em rgba(26,28,27,.1), inset 0 0 .35em rgba(255,255,255,.7);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-  isolation: isolate;
-}
-.g-glow {
-  position: absolute; z-index: -1; width: .5em; height: .5em; border-radius: 50%; left: .08em; top: .05em;
-  background: var(--glow-warm); filter: blur(.16em); opacity: .85;
-  animation: g-drift 7s ease-in-out infinite alternate;
-}
-@keyframes g-drift { to { translate: 1.4em .22em; } }
-.g-star { width: .2em; height: .2em; align-self: flex-start; margin: .1em 0 0 .04em; fill: none; stroke: var(--glow-warm); stroke-width: 2.8; stroke-linecap: round; animation: g-spin 14s linear infinite; }
-@keyframes g-spin { to { rotate: 360deg; } }
-@media (prefers-reduced-motion: reduce) { .g-glow, .g-star { animation: none; } }
 .hero-copy { padding-top: var(--space-5); }
 .hero-copy h1 { font-size: clamp(26px, 3.4vw, 40px); }
 
@@ -939,8 +920,13 @@ body::before {
 }
 .hero-copy { padding-top: var(--space-5); }
 
-/* the asterisk hangs off the pill so it no longer pushes the title off-centre */
-.g-star { position: absolute; right: -.17em; top: .06em; margin: 0; align-self: auto; }
+/* ---------- the logo: a pixel speech bubble beside the name ---------- */
+.giant { align-items: center; gap: .14em; }
+.g-mark { width: .78em !important; height: .78em !important; image-rendering: pixelated; translate: 0 .04em; flex: none; }
+.g-word { display: inline-block; }
+.brand { grid-column: 1; justify-self: start; display: block; line-height: 0; border-radius: 10px; }
+.brand img { width: 40px; height: 40px; image-rendering: pixelated; }
+.brand:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
 
 /* ---------- results header: three tidy columns, everything aligned to the same edges ---------- */
 .verdict {

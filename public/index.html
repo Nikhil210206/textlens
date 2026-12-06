@@ -8,13 +8,18 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@200..600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=57">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#E6E9E6">
+  <link rel="stylesheet" href="/styles.css?v=58">
 </head>
 <body>
 
 <div class="cursor" id="cursor" aria-hidden="true"><span class="cursor-in"></span></div>
 
 <header class="top">
+  <a class="brand" href="#read" aria-label="textlens, back to the top"><img src="/favicon.svg" alt="" width="40" height="40"></a>
   <a class="btn btn-primary btn-small" href="#read" id="new-analysis">New analysis</a>
 </header>
 
@@ -22,7 +27,7 @@
   <!-- ===================== HERO + INPUT ===================== -->
   <section id="read" class="hero">
     <div class="giant" role="img" aria-label="textlens">
-      <span class="g-text" aria-hidden="true">text</span><span class="g-lens" aria-hidden="true"><span class="g-glow"></span>lens<svg class="g-star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17"/></svg></span>
+      <canvas class="dither-art g-mark" data-art="talk" data-palette="orange" data-n="22" data-cell="7" aria-hidden="true"></canvas><span class="g-word" aria-hidden="true">textlens</span>
     </div>
 
     <div class="hero-copy">
@@ -210,7 +215,7 @@
 <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.13/dist/lenis.min.js"></script>
 <script src="/glass.js?v=56"></script>
 <script src="/dither.js?v=56"></script>
-<script src="/pixelart.js?v=56"></script>
+<script src="/pixelart.js?v=57"></script>
 <script src="/motion.js?v=56"></script>
 <script src="/app.js?v=56"></script>
 </body>
