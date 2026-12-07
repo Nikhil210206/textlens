@@ -196,7 +196,7 @@ def analyze(req: AnalyzeRequest):
 
     texts = [r["text"] for r in reviews]
 
-    # ---------- 2. Sentiment: TF-IDF -> LSA -> Logistic Regression ----------
+    # ---------- 2. Sentiment: negation marking -> TF-IDF -> Logistic Regression ----------
     pred = nlp.predict_sentiment(get_bundle()["model"], texts)
 
     # The most-used words in these reviews: they fill the glass word wall in the page footer.

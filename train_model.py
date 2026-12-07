@@ -1,7 +1,8 @@
 """
-Train the review sentiment classifier once, locally, and save it to model/sentiment_lsa.joblib.
+Train the review sentiment classifier once, locally, and save it to model/sentiment.joblib.
 
-    pip install pyarrow        # only needed for training (saves the reviews as .parquet)
+    pip install "pyarrow<18"   # only needed for training (saves the reviews as .parquet);
+                               # newer versions need NumPy 2, the project uses 1.26
     python3 train_model.py
 
 Data:     English Google Play reviews with 1-5 stars, fetched with google-play-scraper
@@ -9,7 +10,7 @@ Data:     English Google Play reviews with 1-5 stars, fetched with google-play-s
 Test:     Google Play reviews of 10 *other* apps the model never saw while training:
           an even set (same number of each class) and the real mix (mostly 1 and 5 stars)
 Labels:   1-2 stars -> Negative,  3 stars -> Neutral,  4-5 stars -> Positive
-Pipeline: clean text -> TF-IDF (1-2 grams) -> LSA (TruncatedSVD, 400 dims) -> Logistic Regression
+Pipeline: clean text -> mark negations (not_good) -> TF-IDF (1-2 grams) -> Logistic Regression
 """
 
 import json
@@ -88,9 +89,9 @@ if __name__ == "__main__":
     test = even(real)
     print("train:", train.label.value_counts().to_dict(), " test:", test.label.value_counts().to_dict())
 
-    print(f"Training TF-IDF -> LSA -> Logistic Regression on {len(train):,} reviews, "
+    print(f"Training negation marking -> TF-IDF -> Logistic Regression on {len(train):,} reviews, "
           f"testing on {len(test):,} reviews of {len(TEST_APPS)} unseen apps ...")
-    result = train_sentiment(train, test, n_components=400)
+    result = train_sentiment(train, test)
     real_pred = result["model"].predict(real.text.map(clean_for_sentiment))
     result["metrics"]["real_mix"] = {"accuracy": round(float(accuracy_score(real.label, real_pred)), 4),
                                      "n": int(len(real)),

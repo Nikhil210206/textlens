@@ -5,7 +5,7 @@
 <p align="center">
   <b>What are users saying about an app? Type its name or paste a Play Store or App Store link and find out.</b><br>
   textlens reads up to 250 reviews (50 for each star rating), labels each one positive, neutral or negative
-  with an LSA model, and weights the result by how many people gave each star.
+  with a TF-IDF and logistic regression model, and weights the result by how many people gave each star.
 </p>
 
 <p align="center">
@@ -41,8 +41,8 @@ line. textlens then:
 
 1. **Fetches** the reviews: on Google Play the newest 50 for **each** star rating (up to 250), plus how
    many people gave each star
-2. **Classifies** every review as **positive, neutral or negative** with an **LSA** model
-   (TF-IDF → Truncated SVD → Logistic Regression), trained on 80,945 star-rated Google Play reviews
+2. **Classifies** every review as **positive, neutral or negative** with a model
+   (negation marking → TF-IDF → Logistic Regression), trained on 80,945 star-rated Google Play reviews
 3. **Weights the result by the stars:** each star group counts as much as its share of all the app's
    ratings, so the headline describes every user, not just the reviews it happened to read
 4. **Shows only the result**, nothing about the machinery. The preprocessing (cleaning, stopwords,
@@ -68,14 +68,14 @@ big numbers, one per feeling, each sized by its share and drawn with a pixel fac
 face, orange frown). Every share appears once.
 
 <p align="center">
-  <img src="docs/results.png" alt="Results for Duolingo on the App Store: 'Duolingo users feel mostly' above a giant dithered green POSITIVE, two lines saying 120 reviews were scaled up to all 8,345,157 ratings in 12 App Stores and the model is 69% sure, then 79% positive, 17% neutral and 5% negative with pixel faces, and a dithered bar" width="900">
+  <img src="docs/results.png" alt="Results for Duolingo on the App Store: 'Duolingo users feel mostly' above a giant dithered green POSITIVE, two lines saying 160 reviews were scaled up to all 8,345,157 ratings in 12 App Stores and the model is 78% sure, then 74% positive, 17% neutral and 9% negative with pixel faces, and a dithered bar" width="900">
 </p>
 
 ### 3. The split
 One thick dithered bar under the three numbers shows the same split at a glance, without repeating the numbers.
 
 <p align="center">
-  <img src="docs/split.png" alt="The three big numbers for Duolingo (79% positive, 17% neutral, 5% negative) above one thick dithered bar with the same split, then the start of the review list" width="900">
+  <img src="docs/split.png" alt="The three big numbers for Duolingo (74% positive, 17% neutral, 9% negative) above one thick dithered bar with the same split, then the start of the review list" width="900">
 </p>
 
 ### 4. Every review, labelled
@@ -109,8 +109,8 @@ stirs when you hover over it. The favicon files in `public/` are flat, crisp pix
 
 | Part | Details |
 |---|---|
-| **Sentiment model** | TF-IDF (1–2 grams, 15,000 terms) → LSA (400 dimensions) → Logistic Regression, 3 classes |
-| **Accuracy** | 62.1% on an even test set from 10 unseen apps (guessing: 33%), 80.8% on their real mix of reviews |
+| **Sentiment model** | Negation marking (`not_good`) → TF-IDF (1–2 grams, 60,000 terms) → Logistic Regression, 3 classes (2 MB) |
+| **Accuracy** | 62.3% on an even test set from 10 unseen apps (guessing: 33%), 80.8% on their real mix of reviews |
 | **Backend** | Python, FastAPI, scikit-learn, NLTK (WordNet), google-play-scraper, Apple's iTunes lookup and review pages |
 | **Frontend** | Plain HTML, CSS and JavaScript. A WebGL glass lens over a word wall (footer), 2D-canvas pixel art for the logo, the face and the dithered split bar, GSAP and Lenis for scrolling |
 | **Hosting** | Vercel |
@@ -128,10 +128,10 @@ Other links still go through a general review scraper, which works for sites tha
 ```
 textlens/
 ├── app.py              FastAPI backend: /api/analyze, /api/search, /api/model, /api/health, serves the site
-├── nlp_pipeline.py     All the NLP: find apps, get reviews, clean (backend only), LSA classifier
+├── nlp_pipeline.py     All the NLP: find apps, get reviews, clean (backend only), sentiment classifier
 ├── train_model.py      Downloads the training reviews, trains the model, saves it
 ├── model/
-│   └── sentiment_lsa.joblib   the trained model (+ its test metrics)
+│   └── sentiment.joblib   the trained model (+ its test metrics)
 ├── nltk_data/          WordNet, for lemmatizing and the English-language check
 ├── public/             The website
 │   ├── index.html
@@ -172,8 +172,10 @@ The trained model is already in `model/`. To retrain it (fetches about 180,000 G
 into `data/`, which takes about 10 minutes the first time, then trains in under a minute):
 
 ```bash
-pip install pyarrow
+pip install "pyarrow<18"
 ```
+
+(Newer `pyarrow` versions need NumPy 2; the project is pinned to NumPy 1.26.)
 
 ```bash
 python3 train_model.py
@@ -217,36 +219,52 @@ python3 train_model.py
 | Remove URLs, e-mails, numbers, punctuation, emoji | `5 stars!!! ⭐` → `stars` |
 | Remove stopwords, **keep negations** (word counts only) | `this is not good` → `not good` |
 | Lemmatize (WordNet) | `batteries` → `battery` |
+| Mark negations (sentiment model only) | `not good at all` → `not good at all not_good not_at not_all` |
 
 The sentiment model keeps the stopwords: words like "but", "only" and "too" are exactly what makes a
-review neutral ("good but the battery is weak").
+review neutral ("good but the battery is weak"). It also gets a `not_` copy of the three words after
+*not, no, never, without, nothing...*, so "not good" can count against a review while "good" counts for it.
 
-### 3. Sentiment classification with LSA (3 classes)
+### 3. Sentiment classification (3 classes)
 - **Training data:** 80,945 English Google Play reviews of 60 popular apps (shopping, payments,
   travel, social, games, learning...), fetched by `train_model.py`. Labels come from the stars:
   1–2★ = **Negative**, 3★ = **Neutral**, 4–5★ = **Positive**.
 - App reviews are mostly 1★ or 5★ (only 6,480 are 3★), so the rarer classes are **weighted up** by the
   square root of how rare they are (neutral ×2.0, positive ×1.1, negative ×0.7). Without weights the
   model almost never says "neutral"; with full weights it says it three times too often.
-- **TF-IDF** (words and word pairs, 15,000 terms) turns each review into a weighted vector.
-- **LSA (Truncated SVD, 400 components)** compresses it into dense "concept" dimensions, so related
-  words (great, excellent, superb) end up close together.
+- **Negation marking** adds `not_good`-style words after a negation (see cleaning above).
+- **TF-IDF** (words and word pairs, the 60,000 most frequent) turns each review into a weighted vector.
 - **Logistic Regression** gives each review a probability for each class; the highest wins and is
   shown as the confidence.
 - **Tested on 10 apps the model never saw** (WhatsApp, Instagram, Swiggy, Duolingo, Flipkart...):
-  - **62.1% accuracy** on an even set of 3,795 reviews (the same number of each class; random
+  - **62.3% accuracy** on an even set of 3,741 reviews (the same number of each class; random
     guessing gets 33%). Most mistakes are one step away (neutral vs positive or negative).
   - **80.8% accuracy** on the real mix of 14,993 reviews from those apps, which is what real traffic looks like.
 - Per class, on the even test set:
 
   | Class | Precision | Recall | F1 |
   |---|---|---|---|
-  | Positive | 0.71 | 0.71 | 0.71 |
-  | Neutral | 0.60 | 0.24 | 0.35 |
-  | Negative | 0.57 | 0.91 | 0.70 |
+  | Positive | 0.72 | 0.74 | 0.73 |
+  | Neutral | 0.62 | 0.21 | 0.32 |
+  | Negative | 0.56 | 0.92 | 0.70 |
 
-  When it says neutral it is usually right, but it finds only a quarter of the neutral reviews; most of
-  the rest are called negative.
+  When it says neutral it is usually right, but it finds only about a fifth of the neutral reviews; most
+  of the rest are called negative.
+
+**Why there is no LSA step any more.** The model used to squeeze the TF-IDF terms into 400 LSA
+dimensions before the classifier. That blurred rare but telling phrases ("not good", "needs a better
+design", "takes forever") into the common words around them ("good", "better"), so short complaints
+came out positive. All versions were trained and tested on the same reviews:
+
+| Model | Even test | Real mix | Neutral F1 | 30 short hand-written reviews | Size |
+|---|---|---|---|---|---|
+| TF-IDF → LSA (400) → Logistic Regression (before) | 62.7% | 80.8% | **0.37** | 60% | 22 MB |
+| TF-IDF → Logistic Regression | 62.0% | 80.8% | 0.31 | 73% | 2 MB |
+| **Negation marking → TF-IDF → Logistic Regression (now)** | 62.3% | 80.8% | 0.32 | **80%** | **2 MB** |
+
+On whole apps they are equally accurate; without LSA the model gets "the app is not good", "not bad at
+all, really useful" and "needs a better design" right, and is a tenth of the size. LSA was a little
+better at spotting neutral reviews.
 - Before this, the model was trained on Amazon product reviews. On the same even app-review test it
   got 58.6% and swapped positive and negative 8.5% of the time: training on the same kind of text helps.
 
@@ -262,14 +280,14 @@ for app store links the headline is weighted like a poll:
 | Swiggy on Google Play | Share of all 14M ratings | Model: positive in that group |
 |---|---|---|
 | 1 star | 5% | 6% |
-| 2 stars | 2% | 22% |
-| 3 stars | 4% | 46% |
-| 4 stars | 14% | 80% |
-| 5 stars | 75% | 95% |
-| **Weighted** | | **85% positive** (as read: 46%) |
+| 2 stars | 2% | 18% |
+| 3 stars | 4% | 34% |
+| 4 stars | 14% | 76% |
+| 5 stars | 75% | 91% |
+| **Weighted** | | **81% positive** (as read: 41%) |
 
-- Text still matters: the model calls nearly half of Swiggy's 3-star reviews positive, and on WhatsApp it
-  reads 42% of the 1-star reviews as positive (often people who tapped the wrong star).
+- Text still matters: the model calls a third of Swiggy's 3-star reviews positive, and on WhatsApp it
+  reads about a quarter of the 1-star reviews as positive (often people who tapped the wrong star).
 - A star with fewer than 5 reviews read is pooled with its neighbour (1 with 2, 4 with 5), so two
   people never speak for millions. If the stars with no reviews read hold more than 20% of the ratings,
   there is nothing fair to weight and the result is the reviews as read.
@@ -330,9 +348,11 @@ Notes:
   `index.html`.
 
 ## Limitations
-- The model reads words, not meaning: sarcasm ("great, another update that breaks login") fools it,
-  and so do complaint words in a happy review ("support fixed my issue" comes out negative).
-- **Neutral is the hardest class.** The model finds only about a quarter of 3-star reviews, so neutral
+- The model reads words, not meaning: sarcasm ("great, another update that breaks login") fools it.
+- **Short complaints built on upbeat words** still fool it: in app reviews "fast" nearly always means
+  something good, so "battery drains fast" comes out positive. Whole apps average this out; a single
+  pasted line may not.
+- **Neutral is the hardest class.** The model finds only about a fifth of 3-star reviews, so neutral
   rarely leads for a real app, even when many reviews sound lukewarm.
 - Only English reviews are classified.
 - **The star weighting assumes** people who only tapped stars feel like the people who wrote and gave the
