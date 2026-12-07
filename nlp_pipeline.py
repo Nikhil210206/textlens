@@ -237,6 +237,9 @@ def _appstore_data(app_id: str, country: str, params: dict | None = None):
         return None
     if r.status_code != 200:
         return None
+    # Apple sends "text/html" with no charset, so requests would guess Latin-1 and turn
+    # every curly quote into "â€™"; the page is UTF-8
+    r.encoding = "utf-8"
     m = re.search(r'<script[^>]*id="serialized-server-data"[^>]*>(.*?)</script>', r.text, re.S)
     if not m:
         return None

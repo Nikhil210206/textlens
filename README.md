@@ -68,14 +68,14 @@ big numbers, one per feeling, each sized by its share and drawn with a pixel fac
 face, orange frown). Every share appears once.
 
 <p align="center">
-  <img src="docs/results.png" alt="Results for Duolingo on the App Store: 69% of 200 reviews are positive, verdict 'mostly positive', with a green pixel smile" width="900">
+  <img src="docs/results.png" alt="Results for Duolingo on the App Store: 'Duolingo users feel mostly' above a giant dithered green POSITIVE, two lines saying 120 reviews were scaled up to all 8,345,157 ratings in 12 App Stores and the model is 69% sure, then 79% positive, 17% neutral and 5% negative with pixel faces, and a dithered bar" width="900">
 </p>
 
 ### 3. The split
 One thick dithered bar under the three numbers shows the same split at a glance, without repeating the numbers.
 
 <p align="center">
-  <img src="docs/split.png" alt="Dithered bar split into Positive 69%, Neutral 24%, Negative 8%, above the review list" width="900">
+  <img src="docs/split.png" alt="The three big numbers for Duolingo (79% positive, 17% neutral, 5% negative) above one thick dithered bar with the same split, then the start of the review list" width="900">
 </p>
 
 ### 4. Every review, labelled
@@ -97,7 +97,7 @@ The glass footer shows the most-used words of the app you just analysed, seen th
 The whole page works on small screens: the giant word still fills the width, and the three feelings stack with their faces on the left.
 
 <p align="center">
-  <img src="docs/mobile.png" alt="Three phone screenshots: the home page, the mostly-positive verdict for Duolingo, and the positive reviews" width="760">
+  <img src="docs/mobile.png" alt="Three phone screenshots: the home page, the giant POSITIVE verdict for Duolingo with its three numbers stacked beside pixel faces, and the reviews filtered to positive" width="760">
 </p>
 
 ### The logo
