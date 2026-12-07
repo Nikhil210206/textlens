@@ -71,6 +71,58 @@ def verdict(pct: dict) -> str:
     return "Mixed"
 
 
+MIN_PER_STAR = 5     # fewer reviews than this for a star: pooled with its neighbour
+
+
+def star_weighted(rows: list[dict], star_counts: list[int] | None) -> dict | None:
+    """
+    The sentiment of everyone who rated the app, estimated from the reviews we read.
+
+    The model labels every review from its text alone. The reviews are then grouped by the
+    stars their writer gave, and each group counts as much as its share of ALL the app's
+    ratings. If 75% of users gave 5 stars, the 5-star reviews decide 75% of the result,
+    however many of them we read. Polls do the same: ask every group, then weight each by
+    its real size. Without this, the sample's mix decides the answer (Google's "most
+    relevant" reviews are mostly long complaints).
+
+    Assumes the people who only tapped stars feel like the ones who wrote with the same
+    stars. Returns None when there are no star counts, or when star groups we have no
+    reviews for hold more than a fifth of the ratings (the estimate would be guesswork).
+    """
+    if not star_counts or len(star_counts) != 5 or sum(star_counts) <= 0:
+        return None
+    read = {k: [r for r in rows if r["stars"] == k] for k in range(1, 6)}
+    # A star group with only a few reviews would let two or three people speak for millions,
+    # so pool it with its neighbour on the same side: 1 with 2, 4 with 5.
+    units = [[1], [2], [3], [4], [5]]
+    for a, b in ((1, 2), (4, 5)):
+        if min(len(read[a]), len(read[b])) < MIN_PER_STAR:
+            units = [u for u in units if u not in ([a], [b])] + [[a, b]]
+    units.sort()
+    units = [u for u in units if any(read[k] for k in u) and sum(star_counts[k - 1] for k in u) > 0]
+    total = sum(star_counts)
+    covered = sum(star_counts[k - 1] for u in units for k in u)
+    if not units or covered / total < 0.8:
+        return None
+    pct = dict.fromkeys(LABELS, 0.0)
+    per_star = []
+    for u in units:
+        w = sum(star_counts[k - 1] for k in u) / covered   # groups with no reviews are left out
+        g = [r for k in u for r in read[k]]
+        counts = {l: sum(r["label"] == l for r in g) for l in LABELS}
+        for l in LABELS:
+            pct[l] += 100 * w * counts[l] / len(g)
+        per_star.append({"stars": u, "n_read": len(g),
+                         "n_ratings": int(sum(star_counts[k - 1] for k in u)),
+                         "weight_pct": round(100 * w, 1), "counts": counts})
+    return {
+        "pct": {l: round(pct[l], 1) for l in LABELS},
+        "n_ratings": int(total),
+        "covered_pct": round(100 * covered / total, 1),
+        "per_star": per_star,
+    }
+
+
 def blocked_message(url: str, e: Exception) -> str:
     host = urlparse(url if "://" in url else "https://" + url).netloc.replace("www.", "") or "The website"
     if isinstance(e, requests.exceptions.HTTPError):
@@ -169,7 +221,11 @@ def analyze(req: AnalyzeRequest):
 
     n = len(rows)
     counts = {l: int((pred.label == l).sum()) for l in LABELS}
-    pct = {l: round(100 * counts[l] / n, 1) for l in LABELS}
+    sample_pct = {l: round(100 * counts[l] / n, 1) for l in LABELS}
+    # app stores: weight by how many people gave each star; otherwise the reviews as read
+    weighting = star_weighted([{"stars": r["stars"], "label": pred.label[i]} for i, r in enumerate(reviews)],
+                              source.get("star_counts"))
+    pct = weighting["pct"] if weighting else sample_pct
 
     def top(label, k=3):
         return [r["text"] for r in sorted(rows, key=lambda r: -r["probs"][label])[:k]]
@@ -181,12 +237,16 @@ def analyze(req: AnalyzeRequest):
             "method": source["method"],
             "skipped_non_english": source["skipped_non_english"],
             "n_reviews": n,
+            "star_counts": source.get("star_counts"),
+            "star_stores": source.get("star_stores", 0),   # stores the star counts come from
             "app": source.get("app"),
         },
         "sentiment": {
             "overall": verdict(pct),
-            "counts": counts,
-            "pct": pct,
+            "counts": counts,               # labels among the reviews read
+            "pct": pct,                     # the headline: star-weighted when possible
+            "sample_pct": sample_pct,       # labels among the reviews read, in %
+            "weighting": weighting,         # None: pct is just the reviews as read
             "avg_confidence": round(float(pred.confidence.mean()), 3),
             "most_positive": top("Positive"),
             "most_negative": top("Negative"),

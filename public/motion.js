@@ -234,6 +234,7 @@
     const o = String(overall || "").toLowerCase();
     const mood = o.includes("negative") ? "Negative" : o.includes("positive") ? "Positive" : "Neutral";
     const capsule = $(".capsule");
+    if (!capsule) return;                 // the results page no longer has the mood capsule
     capsule.dataset.mood = mood;
     if (!D) return;
     if (!capsuleFx) {
@@ -376,10 +377,11 @@
         scrollTrigger: { trigger: el, start: "top bottom", end: "bottom top", scrub: true },
       })
     );
-    G.to(".capsule", {
-      rotate: -8, ease: "none",
-      scrollTrigger: { trigger: "#feeling", start: "top bottom", end: "bottom top", scrub: true },
-    });
+    if ($(".capsule"))
+      G.to(".capsule", {
+        rotate: -8, ease: "none",
+        scrollTrigger: { trigger: "#feeling", start: "top bottom", end: "bottom top", scrub: true },
+      });
     // the hero lens drifts up a little slower than the page
     G.to("#lens", {
       yPercent: -10, ease: "none",

@@ -12,7 +12,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="theme-color" content="#E6E9E6">
-  <link rel="stylesheet" href="/styles.css?v=58">
+  <link rel="stylesheet" href="/styles.css?v=63">
 </head>
 <body>
 
@@ -93,7 +93,7 @@
           <canvas id="specimen-canvas" aria-hidden="true"></canvas>
           <svg class="lens-ring" viewBox="0 0 200 200" aria-hidden="true">
             <defs><path id="ring-path" d="M100,100 m-93,0 a93,93 0 1,1 186,0 a93,93 0 1,1 -186,0"/></defs>
-            <text><textPath href="#ring-path">up to 200 reviews * positive * neutral * negative * </textPath></text>
+            <text><textPath href="#ring-path">50 reviews per star * positive * neutral * negative * </textPath></text>
           </svg>
         </div>
         <span class="sticker sticker-a mono" aria-hidden="true">play + app store</span>
@@ -124,28 +124,36 @@
     <!-- Feeling -->
     <section id="feeling" class="field">
       <div class="wrap">
-        <canvas class="dither-art art-corner" id="feeling-art" data-art="meh" data-palette="ink" data-n="24" data-cell="5" aria-hidden="true"></canvas>
-        <h2 class="rise">how it feels</h2>
-        <p class="source-line" id="source-line"></p>
 
-        <div class="verdict reveal">
-          <div>
-            <div class="number-xl" id="verdict-number">0%</div>
-            <p class="lead" id="verdict-caption"></p>
+        <!-- the whole verdict in one place: the winner as a giant word, then each feeling's share -->
+        <div class="verdict-one reveal">
+          <div class="feel-hero" id="feel-hero">
+            <span class="feel-hero-kicker" id="feel-hero-kicker"></span>
+            <span class="feel-hero-word" id="feel-hero-word"></span>
           </div>
-          <dl class="glance" id="glance"></dl>
-          <div class="capsule" aria-hidden="true" data-cursor="mood">
-            <canvas class="capsule-canvas" id="capsule-canvas"></canvas>
-            <span class="glow glow-warm"></span>
-            <span class="glow glow-amber"></span>
-            <span class="glow glow-cool"></span>
-            <span class="capsule-text" id="verdict-word">mixed</span>
+          <p class="group-lead" id="sentiment-caption"></p>
+          <!-- each number is sized by its share: the biggest feeling is the biggest thing on the page -->
+          <div class="feelings" id="feelings">
+            <div class="feel Positive">
+              <canvas class="dither-art feel-face" data-art="smile" data-palette="green" data-n="18" data-cell="4" aria-hidden="true"></canvas>
+              <div class="feel-num">0%</div>
+              <div class="feel-word">positive</div>
+              <div class="feel-meta small"></div>
+            </div>
+            <div class="feel Neutral">
+              <canvas class="dither-art feel-face" data-art="meh" data-palette="ink" data-n="18" data-cell="4" aria-hidden="true"></canvas>
+              <div class="feel-num">0%</div>
+              <div class="feel-word">neutral</div>
+              <div class="feel-meta small"></div>
+            </div>
+            <div class="feel Negative">
+              <canvas class="dither-art feel-face" data-art="frown" data-palette="Negative" data-n="18" data-cell="4" aria-hidden="true"></canvas>
+              <div class="feel-num">0%</div>
+              <div class="feel-word">negative</div>
+              <div class="feel-meta small"></div>
+            </div>
           </div>
-        </div>
-
-        <div class="group reveal">
-          <h3>Positive, neutral, negative</h3>
-          <ul class="rows" id="sentiment-bars"></ul>
+          <div class="feel-bar" id="sentiment-bars"></div>
         </div>
 
         <div class="group reveal">
@@ -215,8 +223,8 @@
 <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.13/dist/lenis.min.js"></script>
 <script src="/glass.js?v=56"></script>
 <script src="/dither.js?v=56"></script>
-<script src="/pixelart.js?v=57"></script>
-<script src="/motion.js?v=56"></script>
-<script src="/app.js?v=56"></script>
+<script src="/pixelart.js?v=58"></script>
+<script src="/motion.js?v=57"></script>
+<script src="/app.js?v=62"></script>
 </body>
 </html>

@@ -262,20 +262,18 @@
   // ---------------- small builders ----------------
   const legend = (c) => LABELS.map((l) => `${l} ${c[l] || 0}`).join(" · ");
 
-  function stackBar(counts, dotted = false) {
+  // labels: false when the shares are already printed nearby, so they aren't shown twice
+  function stackBar(counts, dotted = false, labels = true) {
     const total = LABELS.reduce((a, k) => a + (counts[k] || 0), 0) || 1;
     const lead = LABELS.reduce((a, k) => ((counts[k] || 0) > (counts[a] || 0) ? k : a), "Positive");
     return `<div class="stack" role="img" aria-label="${esc(legend(counts))}">${LABELS.filter((k) => counts[k] > 0)
       .map((k) => {
         const p = (100 * counts[k]) / total;
-        const text = p >= 16 ? `${k} ${Math.round(p)}%` : p >= 6 ? `${Math.round(p)}%` : "";
+        const text = !labels ? "" : p >= 16 ? `${k} ${Math.round(p)}%` : p >= 6 ? `${Math.round(p)}%` : "";
         return `<span class="${k}${dotted && k === lead ? " dots" : ""}" style="flex-grow:${counts[k]}">${text}</span>`;
       })
       .join("")}</div>`;
   }
-
-  const stackRow = (name, counts, meta, dotted = false) =>
-    `<li class="stack-row"><strong style="font-weight:500">${name}</strong>${stackBar(counts, dotted)}<span class="small stack-meta">${esc(meta)}</span></li>`;
 
     const quoteRow = (text, label) =>
     `<li><div class="text-clamp">${esc(text)}</div><span class="meta"><span class="label ${label}">${label}</span></span></li>`;
@@ -345,46 +343,72 @@
   }
 
   // ---------------- rendering ----------------
+  // stretch the hero word to the full width of its box, then repaint its dithered fill
+  function fitHero() {
+    const box = $("#feel-hero"), word = $("#feel-hero-word");
+    if (!word.textContent || !box.clientWidth) return;
+    word.style.fontSize = "100px";
+    const w = word.getBoundingClientRect().width;
+    if (!w) return;
+    word.style.fontSize = (100 * box.clientWidth / w).toFixed(2) + "px";
+    window.PixelArt && PixelArt.fillText(word, word.dataset.palette);
+  }
+  let heroBoxW = 0;
+  new ResizeObserver(([e]) => {
+    const w = Math.round(e.contentRect.width);
+    if (w !== heroBoxW) { heroBoxW = w; fitHero(); }
+  }).observe($("#feel-hero"));
+  document.fonts && document.fonts.ready.then(fitHero);   // the web font is wider than the fallback
+
   function render(d) {
     $("#results").hidden = false;
       // the footer's glass word wall shows this app's own most-used words
     window.Glass && window.Glass.setWords(d.words || []);
     window.Motion && window.Motion.setWords(d.words || []);
 
-    // source line
-    const src = d.source;
-    const where = src.url
-      ? `${esc(src.title)} · <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.url)}</a>`
-      : esc(src.title);
-    let how = `${reviewsWord(src.n_reviews)} read from the ${esc(src.method)}.`;
-    if (src.app && src.app.score)
-      how += ` ${esc(src.app.store || "Play Store")} rating ${src.app.score.toFixed(1)} from ${fmt(src.app.ratings)} ratings.`;
-    if (src.skipped_non_english) how += ` Skipped ${src.skipped_non_english} non-English.`;
-    if (src.n_reviews < 30 && src.url) how += ` Only ${src.n_reviews === 1 ? "one was" : fmt(src.n_reviews) + " were"} available, so treat the numbers as rough.`;
-    $("#source-line").innerHTML = `${where}<br>${how}`;
-
     // verdict
+    const src = d.source;
     const s = d.sentiment;
-    const lead = LABELS.reduce((a, k) => (s.counts[k] > s.counts[a] ? k : a), "Positive");
-    countUp($("#verdict-number"), Math.round(s.pct[lead]), { suffix: "%" });
-    $("#verdict-caption").textContent = src.n_reviews === 1 ? `The review is ${lead.toLowerCase()}.` : `of ${fmt(src.n_reviews)} reviews are ${lead.toLowerCase()}.`;
-    $("#verdict-word").textContent = s.overall.toLowerCase();
-    // colours and the picture follow whichever label is biggest, so a mostly positive app looks positive
+    // app stores: every star group weighted by its share of all ratings (see star_weighted in app.py)
+    const wt = s.weighting;
+    const lead = LABELS.reduce((a, k) => (s.pct[k] > s.pct[a] ? k : a), "Positive");
+    // one store: its own total, as the store shows it (the star counts can be a few apart);
+    // App Store pages of several countries: the counts added up over those stores
+    const multi = wt && src.star_stores > 1;
+    const nRatings = wt && (multi ? wt.n_ratings : (src.app && src.app.ratings) || wt.n_ratings);
+    const ratingsWhere = multi ? `in ${src.star_stores} App Stores` : `on the ${(src.app && src.app.store) || "store"}`;
+    // colours follow whichever label is biggest, so a mostly positive app looks positive
     window.Motion && Motion.setMood(lead);
-    window.PixelArt && PixelArt.setArt($("#feeling-art"),
-      { Positive: "smile", Neutral: "meh", Negative: "frown" }[lead],
-      { Positive: "green", Neutral: "ink", Negative: "Negative" }[lead]);
 
-    $("#glance").innerHTML =
-      LABELS.map((l) => `<div><dt><i class="dot ${l}"></i>${l}</dt><dd>${fmt(s.counts[l])} <span>${Math.round(s.pct[l])}%</span></dd></div>`).join("") +
-      `<div><dt>Model is sure</dt><dd>${Math.round(s.avg_confidence * 100)}% <span>on average</span></dd></div>`;
-
-    $("#sentiment-bars").innerHTML = stackRow(
-      "Reviews",
-      s.counts,
-      `${legend(s.counts)}. The model is ${Math.round(s.avg_confidence * 100)}% sure on average.`,
-      true
-    );
+    // the three feelings, each number as big as its share (square root, so 1% is still readable)
+    LABELS.forEach((l) => {
+      const card = $(`#feelings .feel.${l}`);
+      card.style.setProperty("--s", Math.sqrt(s.pct[l] / 100).toFixed(3));
+      card.classList.toggle("is-lead", l === lead);
+      countUp(card.querySelector(".feel-num"), Math.round(s.pct[l]), { suffix: "%" });
+      // weighted: raw counts would contradict the share (106 of 229 is not 85%), so they stay out
+      card.querySelector(".feel-meta").textContent = wt ? "" : `${fmt(s.counts[l])} of ${reviewsWord(src.n_reviews)}`;
+    });
+    // the winner as one giant word: "mostly POSITIVE", "leaning NEGATIVE", or MIXED when nothing wins
+    const m = s.overall.match(/^(Mostly|Leaning) (\w+)$/);
+    const heroWord = $("#feel-hero-word");
+    heroWord.textContent = m ? m[2] : "mixed";
+    heroWord.dataset.palette = m ? m[2][0].toUpperCase() + m[2].slice(1) : "amber";
+    // the app's short name ("Swiggy" from "Swiggy: Food Instamart Dineout"), since the page no longer prints the title
+    const short = src.url && src.title ? src.title.split(/\s*[:|–—-]\s+|\s+[–—-]\s*/)[0].trim() : "";
+    const who = short && short.length <= 24 ? `${short} users` : "people";
+    $("#feel-hero-kicker").textContent = `${who} ${m ? (m[1] === "Mostly" ? "feel mostly" : "are leaning") : "feel"}`;
+    $("#feel-hero").dataset.mood = heroWord.dataset.palette;
+    heroWord.style.animation = "none"; void heroWord.offsetWidth; heroWord.style.animation = "";   // replay the rise
+    fitHero();
+    // two plain lines: where the numbers come from, and how sure the model is
+    const few = src.url && src.n_reviews < 30 ? " Only these were available, so treat it as rough." : "";
+    const from = wt
+      ? `From ${reviewsWord(src.n_reviews)}, scaled up to all ${fmt(nRatings)} ratings ${ratingsWhere}.`
+      : `From ${reviewsWord(src.n_reviews)}.${few}`;
+    $("#sentiment-caption").innerHTML =
+      `${esc(from)}<br>The model is ${Math.round(s.avg_confidence * 100)}% sure of its labels.`;
+    $("#sentiment-bars").innerHTML = stackBar(s.pct, true, false);
 
     // every review
     state.filter = "All";

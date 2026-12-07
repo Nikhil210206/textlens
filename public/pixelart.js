@@ -329,5 +329,28 @@
     rt = setTimeout(() => bars.forEach((c) => (c.isConnected ? c._sprite.layout() : bars.delete(c))), 150);
   });
 
-  window.PixelArt = { bar, setArt, redrawBars: () => bars.forEach((c) => c.isConnected && c._sprite.layout()) };
+  // Dithered fill for big text: a light-to-dark ramp in the palette, drawn one cell per canvas
+  // pixel and shown through the letters (background-clip: text, image-rendering: pixelated).
+  function fillText(el, name, { cell = 4 } = {}) {
+    const pal = PALETTES[name] || PALETTES.orange;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    if (!w || !h) return;
+    const cols = Math.ceil(w / cell), rows = Math.ceil(h / cell);
+    const c = document.createElement("canvas");
+    c.width = cols; c.height = rows;
+    const g = c.getContext("2d");
+    const tones = [pal[2], pal[1], pal[0]];           // light top, darker bottom
+    const seed = name.length * 7.3;
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < cols; i++) {
+        const t = clamp(j / Math.max(1, rows - 1) + (vnoise(i * 0.12 + seed, j * 0.2) - 0.5) * 0.6, 0, 1) * 1.45;
+        const k = Math.floor(t);
+        g.fillStyle = tones[Math.min(2, k + (t - k > bayerAt(i, j) ? 1 : 0))];
+        g.fillRect(i, j, 1, 1);
+      }
+    el.style.backgroundImage = `url(${c.toDataURL()})`;
+    el.style.backgroundSize = `${cols * cell}px ${rows * cell}px`;
+  }
+
+  window.PixelArt = { bar, setArt, fillText, redrawBars: () => bars.forEach((c) => c.isConnected && c._sprite.layout()) };
 })();

@@ -264,7 +264,6 @@ h3 {
 .group-head h3 { margin: 0; }
 .group-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-6); }
-.source-line { margin: calc(-1 * var(--space-5)) 0 var(--space-6); color: var(--ink-dim); font-size: 15px; font-weight: 500; word-break: break-word; }
 
 .verdict { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-6); }
 .verdict .lead { max-width: 30ch; }
@@ -632,7 +631,6 @@ html.lenis, html.lenis body { height: auto; }
 .hero-copy { position: relative; }
 .art-hero { position: absolute; top: 34px; right: var(--space-5); rotate: 6deg; }
 .wrap { position: relative; }
-.art-corner { position: absolute; top: -12px; right: 0; rotate: -5deg; }
 .mood-row { display: flex; gap: var(--space-5); margin-top: var(--space-3); }
 .mood-row figure { margin: 0; display: grid; justify-items: center; gap: 6px; }
 .mood-row figcaption { font-size: 11px; color: var(--ink-dim); }
@@ -789,7 +787,6 @@ html.lenis, html.lenis body { height: auto; }
   .sticker-b { top: 30%; }
   .demo-text { font-size: 18px; }
   .art-hero { top: 6px; right: 12px; width: 78px !important; height: 78px !important; }
-  .art-corner { width: 72px !important; height: 72px !important; top: -4px; }
   .meta-row { margin-bottom: var(--space-4); }
   .loader-tag { top: 20px; left: 20px; }
   .loader-line { left: 20px; bottom: 24px; }
@@ -972,3 +969,54 @@ body::before {
   mask-image: linear-gradient(to bottom, transparent 0, #000 38%);
 }
 .footer-meta { border-top: 0; padding-top: var(--space-2); }
+
+/* ---------- the winning feeling as one giant dithered word (sized to the width in app.js) ---------- */
+.verdict-one { margin-top: 0; }
+.feel-hero { margin: 0 0 var(--space-4); }
+.feel-hero-kicker {
+  display: block; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13px;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-dim); margin-bottom: var(--space-2);
+}
+.feel-hero-word {
+  display: inline-block; white-space: nowrap; text-transform: uppercase;
+  font-size: 120px; font-weight: 600; line-height: 0.8; letter-spacing: -0.045em;
+  padding: 0.04em 0.045em 0.06em 0; margin-left: -0.05em;
+  color: var(--positive);                                     /* until the dither fill is painted */
+  background-clip: text; -webkit-background-clip: text; image-rendering: pixelated;
+  animation: hero-in 0.7s var(--ease-spring) both;
+}
+.feel-hero-word[style*="background-image"] { color: transparent; -webkit-text-fill-color: transparent; }
+.feel-hero[data-mood="Negative"] .feel-hero-word { color: var(--danger); }
+.feel-hero[data-mood="Neutral"] .feel-hero-word { color: #5E6563; }
+.feel-hero[data-mood="amber"] .feel-hero-word { color: #F08A00; }
+@keyframes hero-in { from { opacity: 0; transform: translateY(0.18em); } }
+@media (prefers-reduced-motion: reduce) { .feel-hero-word { animation: none; } }
+
+/* ---------- the three feelings, big: each number sized by its share ---------- */
+.feelings {
+  display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; align-items: end;
+  gap: var(--space-5); margin: var(--space-6) 0 var(--space-5);
+}
+.feel { --s: 0.3; display: grid; justify-items: start; align-content: end; gap: var(--space-2); min-width: 0; }
+.feel-face { margin-bottom: var(--space-3); transform-origin: left bottom; transition: transform var(--dur-base) var(--ease-spring); }
+.feel.is-lead .feel-face { transform: scale(1.4); }
+.feel-num {
+  font-size: calc(44px + var(--s) * clamp(40px, 9vw, 124px));
+  font-weight: 200; letter-spacing: -0.06em; line-height: 0.82; margin-left: -0.06em;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.feel.Positive .feel-num { color: var(--positive); }
+.feel.Neutral .feel-num { color: #5E6563; }
+.feel.Negative .feel-num { color: var(--danger); }
+.feel-word { font-size: 21px; line-height: 1.2; }
+.feel-meta { color: var(--ink-dim); }
+.feel-meta:empty { display: none; }
+.feel-bar .stack { height: 64px; }
+@media (max-width: 720px) {
+  .feelings { grid-template-columns: 1fr; gap: var(--space-5); }
+  .feel { grid-template-columns: 76px 1fr; column-gap: var(--space-4); align-items: end; }
+  .feel-face { grid-row: span 3; align-self: center; margin: 0; }
+  .feel.is-lead .feel-face { transform: scale(1.15); }
+  .feel-num { font-size: calc(40px + var(--s) * 48px); }
+  .feel-bar .stack { height: 48px; }
+}

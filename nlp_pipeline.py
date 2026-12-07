@@ -53,7 +53,7 @@ os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 
 LABELS = ["Negative", "Neutral", "Positive"]
 MAX_REVIEWS = 300
-PLAY_REVIEWS = 200      # Google Play reviews read per app
+PLAY_PER_STAR = 50      # newest Google Play reviews read for each star rating, 1 to 5
 
 
 # ---------------------------------------------------------------------------
@@ -75,27 +75,55 @@ def play_package(url: str) -> str | None:
 
 
 def play_reviews(url: str, country: str = "in") -> dict:
-    """An app's most relevant English Google Play reviews, each with its 1-5 star rating.
-    Google Play answers these requests from anywhere (unlike Amazon, which blocks cloud servers)."""
+    """An app's newest English Google Play reviews, up to PLAY_PER_STAR for each star rating,
+    plus how many people gave each star. Google Play answers these requests from anywhere
+    (unlike Amazon, which blocks cloud servers).
+
+    Why per star: Google's "most relevant" order puts long complaints first, so 200 of them
+    can read 98% negative for an app rated 4.5. Taking the same number from every star and
+    then weighting each group by its share of all ratings (see star_weighted in app.py)
+    gives an estimate that is fair to every kind of user."""
     package = play_package(url)
     m = re.search(r"[?&]gl=([a-zA-Z]{2})", url)
     country = m.group(1).lower() if m else country
+
+    def newest(star):
+        # extra, because short ("good") and non-English ones are dropped below
+        found, _ = play_review_list(package, lang="en", country=country, sort=Sort.NEWEST,
+                                    count=PLAY_PER_STAR * 4, filter_score_with=star)
+        return found
+
     try:
         info = play_app(package, lang="en", country=country)
-        found, _ = play_review_list(package, lang="en", country=country,
-                                    sort=Sort.MOST_RELEVANT, count=PLAY_REVIEWS)
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            groups = list(pool.map(newest, range(1, 6)))
     except NotFoundError:
         raise NotAnApp(f"Google Play has no app called {package} in this country's store. "
                        "Check the link: it should end in ?id=com.something.")
-    found = _dedupe([{"text": r["content"].strip(), "stars": r["score"]}
-                     for r in found if r["content"] and _words(r["content"]) >= 3])
-    english = [r for r in found if _looks_english(r["text"])]
+    reviews, skipped = [], 0
+    for found in groups:
+        found = _dedupe([{"text": r["content"].strip(), "stars": r["score"], "at": r["at"]}
+                         for r in found if r["content"] and _words(r["content"]) >= 3])
+        kept = 0
+        for r in found:                     # WordNet lookups: not thread-safe, so done here
+            if kept == PLAY_PER_STAR:
+                break
+            if _looks_english(r["text"]):
+                reviews.append(r)
+                kept += 1
+            else:
+                skipped += 1
+    reviews.sort(key=lambda r: r.pop("at"), reverse=True)      # newest first, all stars mixed
+    hist = info.get("histogram") or []
     return {
         "url": f"https://play.google.com/store/apps/details?id={package}",
         "title": info["title"],
-        "method": "most relevant Google Play reviews",
-        "skipped_non_english": len(found) - len(english),
-        "reviews": english,
+        "method": f"newest Google Play reviews, up to {PLAY_PER_STAR} for each star rating",
+        "skipped_non_english": skipped,
+        "reviews": reviews,
+        # people who gave 1, 2, 3, 4 and 5 stars, written review or not
+        "star_counts": [int(x or 0) for x in hist] if len(hist) == 5 else None,
+        "star_stores": 1,
         "app": {"store": "Play Store", "developer": info.get("developer"), "score": info.get("score"),
                 "ratings": info.get("ratings"), "installs": info.get("installs"),
                 "icon": info.get("icon")},
@@ -200,22 +228,55 @@ def _appstore_feed(app_id: str, country: str) -> list[dict]:
 APPSTORE_STORES = ["us", "gb", "in", "ca", "au", "nz", "ie", "sg", "ph", "za", "my", "ng"]
 
 
-def _appstore_page(app_id: str, country: str) -> list[dict]:
-    """The reviews printed on an app's 'Ratings & Reviews' page in one country's store."""
+def _appstore_data(app_id: str, country: str, params: dict | None = None):
+    """The data an app's App Store web page is built from (JSON), or None."""
     try:
         r = requests.get(f"https://apps.apple.com/{country}/app/id{app_id}",
-                         params={"see-all": "reviews"}, headers=HEADERS, timeout=12)
+                         params=params, headers=HEADERS, timeout=12)
     except requests.exceptions.RequestException:
-        return []
+        return None
     if r.status_code != 200:
-        return []
+        return None
     m = re.search(r'<script[^>]*id="serialized-server-data"[^>]*>(.*?)</script>', r.text, re.S)
     if not m:
-        return []
+        return None
     try:
-        data = json.loads(m.group(1))
+        return json.loads(m.group(1))
     except ValueError:
-        return []
+        return None
+
+
+def _star_counts(data) -> list[int] | None:
+    """How many people gave 1, 2, 3, 4 and 5 stars, from an App Store page's data.
+    Apple lists them from 5 stars down, so they are reversed here."""
+    found = []
+
+    def walk(node):
+        if found:
+            return
+        if isinstance(node, dict):
+            c = node.get("ratingCounts")
+            if isinstance(c, list) and len(c) == 5:
+                found.append([int(round(float(x or 0))) for x in reversed(c)])
+                return
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    if data is not None:
+        walk(data)
+    return found[0] if found and sum(found[0]) > 0 else None
+
+
+def _appstore_page(app_id: str, country: str) -> tuple[list[dict], list[int] | None]:
+    """The reviews printed on an app's 'Ratings & Reviews' page in one country's store,
+    and that store's count of each star."""
+    data = _appstore_data(app_id, country, {"see-all": "reviews"})
+    if data is None:
+        data = _appstore_data(app_id, country)        # the plain page has the counts too
+        return [], _star_counts(data)
     found = {}
 
     def walk(node):
@@ -232,18 +293,26 @@ def _appstore_page(app_id: str, country: str) -> list[dict]:
                 walk(v)
 
     walk(data)
-    return list(found.values())
+    return list(found.values()), _star_counts(data)
 
 
-def _appstore_pages(app_id: str, country: str) -> list[dict]:
+def _appstore_pages(app_id: str, country: str):
+    """Reviews from the app's page in several English-speaking stores, how many stores had
+    some, and the star counts added up over the stores they came from (plus the link's own),
+    so the weighting describes the same people the reviews come from."""
     stores = [country] + [c for c in APPSTORE_STORES if c != country]
     with ThreadPoolExecutor(max_workers=6) as pool:
         pages = list(pool.map(lambda c: _appstore_page(app_id, c), stores))
-    return [r for page in pages for r in page], sum(1 for page in pages if page)
+    used = [(revs, counts) for i, (revs, counts) in enumerate(pages) if revs or i == 0]
+    counts = [c for _, c in used if c]
+    total = [sum(c[k] for c in counts) for k in range(5)] if counts else None
+    return ([r for revs, _ in pages for r in revs], sum(1 for revs, _ in pages if revs),
+            total, len(counts))
 
 
 def appstore_reviews(url: str) -> dict:
-    """An iPhone app's most helpful App Store reviews, each with its 1-5 star rating.
+    """An iPhone app's most helpful App Store reviews, each with its 1-5 star rating, and
+    how many people gave each star in the stores they came from.
     Uses Apple's public iTunes lookup and customer-reviews RSS (JSON) feed: no key needed.
     When the feed is empty, falls back to the reviews printed on the app's own page in
     several English-language stores. Whatever is found is analysed, even a few."""
@@ -263,16 +332,19 @@ def appstore_reviews(url: str) -> dict:
     except (requests.exceptions.RequestException, ValueError):
         pass
     method = "most helpful App Store reviews"
+    star_counts, star_stores = None, 1
     if len(found) < 100:
         # Apple's feed now returns nothing (or very little) for many apps. The app's own
         # page still shows a handful, and each country's store shows different ones, so
         # add the page in several English-speaking stores.
-        extra, n_stores = _appstore_pages(app_id, country)
+        extra, n_stores, star_counts, star_stores = _appstore_pages(app_id, country)
         if extra:
             where = f"{n_stores} English-speaking {'country' if n_stores == 1 else 'countries'}"
             method = (f"App Store's feed and review pages of {where}" if found
                       else f"App Store review pages of {where}")
             found += extra
+    else:
+        _, star_counts = _appstore_page(app_id, country)      # the feed is this store only
 
     found = _dedupe(found)
     english = [r for r in found if _looks_english(r["text"])]
@@ -282,6 +354,8 @@ def appstore_reviews(url: str) -> dict:
         "method": method,
         "skipped_non_english": len(found) - len(english),
         "reviews": english,
+        "star_counts": star_counts,
+        "star_stores": star_stores if star_counts else 0,     # stores the counts come from
         "app": {"store": "App Store", "developer": info.get("artistName"),
                 "score": info.get("averageUserRating"), "ratings": info.get("userRatingCount"),
                 "icon": info.get("artworkUrl100")},
